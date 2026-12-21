@@ -236,3 +236,163 @@ Remaining limitations:
 
 Next step: Implement and verify the backend using
 deterministic mock model responses.
+
+## Turn 003 — Mock-Mode Backend Implementation
+
+Date: 2026-12-21
+
+### Intent
+
+Implement the approved Task 003 FastAPI backend with strict Pydantic
+v2 models, configurable asset loading, independent prompt
+construction, deterministic mock LLM responses, asynchronous
+seven-agent orchestration, SQLite persistence, API endpoints and
+automated tests, without live calls, frontend, deployment or commit.
+
+### Pre-run Git Reference
+
+3f7221d — Specify backend architecture and independent agent
+workflow tests.
+
+### Context Read
+
+- `AGENTS.md`
+- `SPECIFICATION.md`
+- `README.md`
+- `docs/DESIGN.md`
+- `docs/AUDIT_TRAIL.md`
+- `docs/VERIFICATION.md`
+- `docs/agent_tasks/002_asset_implementation.md`
+- `docs/agent_tasks/003_backend_implementation.md`
+- `scripts/validate_assets.py`
+- All structured JSON assets under `assets/private/`
+
+### Decisions and Assumptions
+
+- Pydantic v2 models in `app/schemas.py` are the single source of
+  truth for asset, profile, output-format, agent-output and run
+  validation with unexpected fields forbidden.
+- The asset directory is configurable through `TRIBUNAL_ASSET_DIR`,
+  the SQLite path through `TRIBUNAL_DB_PATH`, and mode through
+  `TRIBUNAL_LLM_MODE` (mock only in this task).
+- The submitted charge sheet is deep-copied and passed as the same
+  snapshot to all seven agents; preloaded content is used only when
+  explicitly requested by `case_id`.
+- Each agent receives fresh messages with no shared history.
+- Original private profiles are preserved. Runtime prompts state that
+  profile background is character context and post-decision events
+  must not be used as evidence; no semantic rewriting of private
+  profile text was added.
+- Sentence counting uses a documented practical terminal-punctuation
+  heuristic; word counting uses whitespace splitting. These are
+  structural checks, not full linguistic validation.
+- Mock outputs are deterministic fixtures, labeled `[MOCK OUTPUT]` in
+  textual fields, with `execution_mode: "mock"`; verdict fields remain
+  exact allowed values. No live OpenRouter calls are implemented.
+- OpenRouter configuration and a placeholder client are prepared for
+  future work only.
+- SQLite uses parameterized queries, stores full/partial/failed runs
+  and sanitizes credential-like error text before persistence.
+- Tests use independently authored synthetic assets generated in
+  temporary directories and temporary SQLite databases, so no private
+  course content is duplicated or required.
+
+### Actions
+
+Created:
+
+- `app/__init__.py`
+- `app/main.py`
+- `app/schemas.py`
+- `app/asset_loader.py`
+- `app/prompts.py`
+- `app/llm_client.py`
+- `app/orchestrator.py`
+- `app/validators.py`
+- `app/storage.py`
+- `requirements.txt`
+- `.env.example`
+- `pytest.ini`
+- `tests/conftest.py`
+- `tests/test_schemas_and_assets.py`
+- `tests/test_prompts_and_validation.py`
+- `tests/test_orchestrator.py`
+- `tests/test_api.py`
+
+Updated:
+
+- `README.md`
+- `AGENTS.md`
+- `docs/DESIGN.md`
+- `docs/VERIFICATION.md`
+- `docs/AUDIT_TRAIL.md`
+
+### Verification
+
+- `.venv/bin/pytest -q` passed: 52 tests, 2 dependency deprecation
+  warnings.
+- The same 52 tests passed after temporarily moving `assets/private`
+  aside, proving tests run without private assets.
+- `.venv/bin/python -m compileall -q app tests` succeeded.
+- `python3 scripts/validate_assets.py --check-source` passed with
+  211 source-derived strings matched.
+- Git ignore checks confirmed private assets, generated database,
+  `.venv` and `.env` remain ignored; no private asset, credential or
+  generated database entered Git tracking.
+- Local mock API smoke test with Uvicorn succeeded: health, cases,
+  preloaded case, synchronous run creation, run retrieval, run list
+  and `/docs` all worked. Mock run completed with four advocate
+  outputs and three separate verdicts; no aggregation field was
+  present.
+
+### Outcome
+
+Mock-mode backend implementation and local verification complete.
+No frontend, live model calls, deployment, commit or push occurred.
+Working tree changes await human review.
+
+### Task 003 — Independent Human Verification
+
+Date: 2026-12-21
+
+The developer independently executed the automated tests,
+Python compilation, source-fidelity validation, API smoke
+tests, persistence retrieval and Git checks.
+
+Observed results:
+
+- 52 tests passed in 2.57 seconds.
+- Two non-blocking dependency deprecation warnings.
+- Python compilation completed without errors.
+- Asset validation passed.
+- 211 source-derived strings matched.
+- Health and case-list endpoints responded successfully.
+- Four advocates and three judges executed successfully.
+- All three verdicts were returned separately.
+- No agent execution failures occurred.
+- Completed run was successfully retrieved from storage.
+- No private course assets were tracked by Git.
+- Git diff whitespace check passed.
+
+Verified run ID:
+61b40cdd-e979-4936-82fc-1c8b922fe683
+
+Execution mode: mock
+Run status: completed
+Observed execution duration: approximately 77.1 ms.
+
+Human review identified the following improvements:
+
+- Restrict case identifiers and asset paths.
+- Remove hardcoded execution-mode metadata.
+- Clarify prompt instruction hierarchy.
+- Strengthen protection against hindsight.
+- Improve judge evidence-reference validation.
+- Strengthen error sanitization before live integration.
+
+Decision:
+Approve the verified mock backend as a development baseline.
+Resolve identified issues before live model execution.
+
+Mock execution does not establish genuine reasoning quality
+or semantic factual grounding.

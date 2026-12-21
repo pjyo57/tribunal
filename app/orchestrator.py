@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from app.asset_loader import CaseAssets
+from app.llm_client import LLMClient, LLMClientError, LLMRequest, MockLLMClient
+from app.prompts import build_advocate_messages, build_judge_messages
+from app.schemas import (
+    AdvocateOutput,
+    AdvocateProfile,
+    AgentExecutionStatus,
+    ChargeSheet,
+    JudgeOutput,
+    JudgeProfile,
+    RunRecord,
+)
+from app.storage import SQLiteStorage, sanitize_error
+from app.validators import OutputValidationError, validate_advocate_output, validate_judge_output
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class TribunalOrchestrator:
+    def __init__(
+        self,
+        llm_client: LLMClient,
+        storage: SQLiteStorage,
+        execution_mode: str = "mock",
+        model_configuration: dict[str, Any] | None = None,
+    ) -> None:
+        self.llm_client = llm_client
+        self.storage = storage
+        self.execution_mode = execution_mode
+        if model_configuration is None:
+            model_configuration = {
+                "provider": "mock" if execution_mode == "mock" else "configured",
+                "mode": execution_mode,
+                "model": "deterministic-mock" if execution_mode == "mock" else None,
+            }
+        self.model_configuration = dict(model_configuration)
+
+    async def run(self, charge_sheet: ChargeSheet, assets: CaseAssets) -> RunRecord:
+        submitted_snapshot = ChargeSheet.model_validate(charge_sheet.model_dump())
+        if (
+            submitted_snapshot.case_id.casefold()
+            != assets.charge_sheet.case_id.casefold()
+        ):
+            raise ValueError(
+                "charge sheet case_id must match the loaded case assets"
+            )
+
+        run_id = str(uuid.uuid4())
+        created_at = utc_now()
+        advocates = [
+            AgentExecutionStatus(
+                agent_id=profile.agent_id,
+                agent_role="advocate",
+                name=profile.name,
+                status="pending",
+            )
+            for profile in assets.advocates
+        ]
+        judges = [
+            AgentExecutionStatus(
+                agent_id=profile.agent_id,
+                agent_role="judge",
+                name=profile.judge,
+                status="pending",
+            )
+            for profile in assets.judges
+        ]
+        record = RunRecord(
+            run_id=run_id,
+            case_id=submitted_snapshot.case_id,
+            execution_mode="mock",
+            status="running",
+            created_at=created_at,
+            completed_at=None,
+            model_configuration=self.model_configuration,
+            charge_sheet=submitted_snapshot,
+            advocates=advocates,
+            judges=judges,
+        )
+        self.storage.save_run(record)
+
+        advocate_start = utc_now()
+        record = record.model_copy(
+            update={
+                "advocates": [
+                    agent.model_copy(
+                        update={"status": "running", "started_at": advocate_start}
+                    )
+                    for agent in record.advocates
+                ]
+            }
+        )
+        self.storage.save_run(record)
+
+        advocate_results = await asyncio.gather(
+            *[
+                self._execute_advocate(
+                    submitted_snapshot,
+                    profile,
+                    assets,
+                )
+                for profile in assets.advocates
+            ]
+        )
+        record = record.model_copy(
+            update={"advocates": self._merge_statuses(record.advocates, advocate_results)}
+        )
+        self.storage.save_run(record)
+
+        if any(agent.status == "failed" for agent in record.advocates):
+            record = record.model_copy(
+                update={"status": "failed", "completed_at": utc_now()}
+            )
+            self.storage.save_run(record)
+            return record
+
+        validated_arguments: list[tuple[AdvocateProfile, AdvocateOutput]] = []
+        status_by_id = {agent.agent_id: agent for agent in record.advocates}
+        for profile in assets.advocates:
+            status = status_by_id[profile.agent_id]
+            if not isinstance(status.output, AdvocateOutput):
+                raise RuntimeError(
+                    f"validated advocate output missing for {profile.agent_id}"
+                )
+            validated_arguments.append((profile, status.output))
+
+        judge_start = utc_now()
+        record = record.model_copy(
+            update={
+                "judges": [
+                    agent.model_copy(
+                        update={"status": "running", "started_at": judge_start}
+                    )
+                    for agent in record.judges
+                ]
+            }
+        )
+        self.storage.save_run(record)
+
+        judge_results = await asyncio.gather(
+            *[
+                self._execute_judge(
+                    submitted_snapshot,
+                    profile,
+                    assets,
+                    validated_arguments,
+                )
+                for profile in assets.judges
+            ]
+        )
+        record = record.model_copy(
+            update={"judges": self._merge_statuses(record.judges, judge_results)}
+        )
+        final_status = (
+            "completed"
+            if all(agent.status == "succeeded" for agent in record.judges)
+            else "incomplete"
+        )
+        record = record.model_copy(
+            update={"status": final_status, "completed_at": utc_now()}
+        )
+        self.storage.save_run(record)
+        return record
+
+    async def _execute_advocate(
+        self,
+        charge_sheet: ChargeSheet,
+        profile: AdvocateProfile,
+        assets: CaseAssets,
+    ) -> tuple[str, str, AdvocateOutput | None, str | None, str]:
+        messages = build_advocate_messages(
+            charge_sheet, profile, assets.advocate_format
+        )
+        request = LLMRequest(
+            agent_id=profile.agent_id,
+            role="advocate",
+            messages=messages,
+        )
+        try:
+            raw = await self.llm_client.complete(request)
+            output = validate_advocate_output(raw, charge_sheet)
+            return profile.agent_id, "succeeded", output, None, utc_now()
+        except OutputValidationError as exc:
+            return (
+                profile.agent_id,
+                "failed",
+                None,
+                sanitize_error(f"validation failed: {exc}"),
+                utc_now(),
+            )
+        except LLMClientError as exc:
+            return (
+                profile.agent_id,
+                "failed",
+                None,
+                sanitize_error(f"execution failed: {exc}"),
+                utc_now(),
+            )
+        except Exception as exc:  # noqa: BLE001 - failures must be recorded
+            return (
+                profile.agent_id,
+                "failed",
+                None,
+                sanitize_error(f"execution failed: {type(exc).__name__}: {exc}"),
+                utc_now(),
+            )
+
+    async def _execute_judge(
+        self,
+        charge_sheet: ChargeSheet,
+        profile: JudgeProfile,
+        assets: CaseAssets,
+        validated_arguments: list[tuple[AdvocateProfile, AdvocateOutput]],
+    ) -> tuple[str, str, JudgeOutput | None, str | None, str]:
+        messages = build_judge_messages(
+            charge_sheet,
+            profile,
+            assets.judge_format,
+            validated_arguments,
+        )
+        request = LLMRequest(
+            agent_id=profile.agent_id,
+            role="judge",
+            messages=messages,
+        )
+        try:
+            raw = await self.llm_client.complete(request)
+            output = validate_judge_output(raw, charge_sheet)
+            return profile.agent_id, "succeeded", output, None, utc_now()
+        except OutputValidationError as exc:
+            return (
+                profile.agent_id,
+                "failed",
+                None,
+                sanitize_error(f"validation failed: {exc}"),
+                utc_now(),
+            )
+        except LLMClientError as exc:
+            return (
+                profile.agent_id,
+                "failed",
+                None,
+                sanitize_error(f"execution failed: {exc}"),
+                utc_now(),
+            )
+        except Exception as exc:  # noqa: BLE001 - failures must be recorded
+            return (
+                profile.agent_id,
+                "failed",
+                None,
+                sanitize_error(f"execution failed: {type(exc).__name__}: {exc}"),
+                utc_now(),
+            )
+
+    @staticmethod
+    def _merge_statuses(
+        existing: list[AgentExecutionStatus],
+        results: list[tuple[str, str, Any, str | None, str]],
+    ) -> list[AgentExecutionStatus]:
+        by_id = {result[0]: result for result in results}
+        merged: list[AgentExecutionStatus] = []
+        for agent in existing:
+            agent_id, status, output, error, completed_at = by_id[agent.agent_id]
+            if status == "succeeded":
+                merged.append(
+                    agent.model_copy(
+                        update={
+                            "status": "succeeded",
+                            "output": output,
+                            "error": None,
+                            "completed_at": completed_at,
+                        }
+                    )
+                )
+            else:
+                merged.append(
+                    agent.model_copy(
+                        update={
+                            "status": "failed",
+                            "output": None,
+                            "error": error or "execution failed",
+                            "completed_at": completed_at,
+                        }
+                    )
+                )
+        return merged
+
+
+def build_orchestrator(
+    storage: SQLiteStorage,
+    llm_client: LLMClient | None = None,
+) -> TribunalOrchestrator:
+    return TribunalOrchestrator(
+        llm_client=llm_client or MockLLMClient(),
+        storage=storage,
+    )

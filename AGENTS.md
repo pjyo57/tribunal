@@ -95,20 +95,24 @@ Completed:
 - Initial project specification prepared.
 - Official case materials reviewed and structured case
   assets prepared and validated in Task 002.
+- Task 002 independently verified and approved.
+- Task 003 mock-mode FastAPI backend implemented and locally
+  verified: strict Pydantic v2 models, configurable asset loader,
+  independent prompts, deterministic mock LLM client, asynchronous
+  seven-agent orchestration, SQLite persistence, API endpoints and
+  automated tests.
 
 Pending:
 
-- Task 002 independently verified and approved.
-- Runtime LLM configuration.
-- Application implementation.
-- Automated verification.
+- Human review of Task 003 and approval to commit.
+- Runtime live LLM configuration and OpenRouter integration.
+- Frontend development.
 - Deployment.
 
 ## Current Development Goal
 
-Implement the backend and independent seven-agent workflow
-using deterministic mock responses. Verify the workflow
-before introducing live model calls.
+Review and verify the mock-mode Task 003 backend before
+introducing live model calls or frontend work.
 
 ## Task 003 — Backend Implementation
 
@@ -119,10 +123,7 @@ The active implementation instructions are in:
 
 docs/agent_tasks/003_backend_implementation.md
 
-The immediate goal is a verified mock-mode backend.
-
-Use deterministic tests to prove agent independence,
-validation, failure handling and persistence.
-
-Live model integration, frontend development and deployment
-are outside the current task scope.
+Task 003 implementation is complete in the working tree and awaits
+human review. Mock mode requires no API credentials and makes no live
+model calls. Live model integration, frontend development, deployment
+and Git commit/push are outside the current task scope.

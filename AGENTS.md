@@ -109,3 +109,20 @@ Pending:
 Implement the backend and independent seven-agent workflow
 using deterministic mock responses. Verify the workflow
 before introducing live model calls.
+
+## Task 003 — Backend Implementation
+
+The structured assets from Task 002 have been independently
+verified and approved.
+
+The active implementation instructions are in:
+
+docs/agent_tasks/003_backend_implementation.md
+
+The immediate goal is a verified mock-mode backend.
+
+Use deterministic tests to prove agent independence,
+validation, failure handling and persistence.
+
+Live model integration, frontend development and deployment
+are outside the current task scope.

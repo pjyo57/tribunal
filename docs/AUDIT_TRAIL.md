@@ -49,3 +49,62 @@ No OpenCode implementation run has occurred yet.
 - Deployment platform.
 - Final interface design.
 - Official case asset organization.
+
+## Turn 001 — Source Review and Asset Planning
+
+Date: 2026-12-21
+
+### Intent
+
+Review official course materials and prepare a structured
+asset implementation plan before application development.
+
+### Pre-run Git Reference
+
+58903f7 — Define first agent task for case asset
+preparation and planning.
+
+### Agent Configuration
+
+- Tool: OpenCode 1.19.6
+- Model: opencode/deepseek-v4.1-flash-free
+- Mode: Planning only
+- Reported duration: 1 minute 25 seconds
+- Instructions: docs/agent_tasks/001_asset_preparation.md
+
+### Agent Findings
+
+- Core workflow requirements match the official materials.
+- Identified ten specification discrepancies or gaps.
+- Proposed structured JSON assets for the charge sheet,
+  four advocates and three judges.
+- Proposed stable fact IDs for evidence traceability.
+- Proposed deterministic asset and workflow verification.
+- Identified unresolved public redistribution permissions.
+
+### Human Review
+
+Approved JSON assets, independent agent execution,
+stable fact IDs and Pydantic v2.
+
+Requested the following refinements:
+
+- Avoid maintaining duplicate schema definitions.
+- Require charge-sheet evidence for advocate arguments.
+- Distinguish structural validation from factual grounding.
+- Enforce word limits through application validation.
+- Preserve evidence restrictions without adding unnecessary
+  override functionality.
+- Keep official and derived course materials private until
+  redistribution permission is established.
+
+### Verification
+
+The agent reported successful read-only Git checks.
+Original course materials remain ignored and untracked.
+No implementation or test execution occurred in this turn.
+
+### Outcome
+
+Planning completed. Asset implementation requires a
+separate approved and committed task.

@@ -127,3 +127,26 @@ Task 003 implementation is complete in the working tree and awaits
 human review. Mock mode requires no API credentials and makes no live
 model calls. Live model integration, frontend development, deployment
 and Git commit/push are outside the current task scope.
+
+## Task 004 — Frontend and Backend Hardening
+
+Task 003 has been independently verified and committed.
+
+Verified baseline: 726fe55.
+
+Independent verification:
+- 52 automated tests passed.
+- Complete mock seven-agent workflow succeeded.
+- Run persistence and retrieval succeeded.
+
+The active implementation instructions are:
+
+docs/agent_tasks/004_frontend_and_hardening.md
+
+Prioritize a functional, accessible frontend and
+targeted backend corrections.
+
+Preserve all existing workflow invariants.
+
+Live LLM integration and deployment remain outside
+the current task scope.

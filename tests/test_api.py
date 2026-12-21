@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.llm_client import LLMClientError, MockLLMClient, UnsupportedExecutionModeError
 from app.main import create_app
 from conftest import CASE_ID, RecordingLLMClient
 
@@ -201,8 +203,6 @@ def test_mock_mode_works_without_api_credentials(
 def test_api_persists_partial_failed_runs(
     synthetic_asset_dir: Path, tmp_path: Path
 ) -> None:
-    from app.llm_client import MockLLMClient
-
     recorder = RecordingLLMClient(
         MockLLMClient(fail_agents={"advocate_def_one"})
     )
@@ -220,3 +220,106 @@ def test_api_persists_partial_failed_runs(
             agent["status"] == "succeeded"
             for agent in stored.json()["advocates"]
         ) == 3
+
+
+def test_api_errors_do_not_expose_internal_asset_paths(
+    synthetic_asset_dir: Path, tmp_path: Path
+) -> None:
+    missing = tmp_path / "private_secret_asset_directory"
+    app = create_app(asset_dir=missing, db_path=tmp_path / "missing.db")
+    with TestClient(app) as client:
+        for path in ("/api/cases", f"/api/cases/{CASE_ID}"):
+            response = client.get(path)
+            assert response.status_code == 503
+            detail = response.json()["detail"]
+            assert "does not exist" in detail
+            assert str(tmp_path) not in detail
+            assert "private_secret_asset_directory" not in detail
+
+    broken_dir = tmp_path / "broken_assets_private_location"
+    broken_dir.mkdir()
+    from conftest import write_synthetic_assets
+
+    write_synthetic_assets(broken_dir)
+    (broken_dir / "formats" / "judge_output_format.json").unlink()
+    app = create_app(asset_dir=broken_dir, db_path=tmp_path / "broken.db")
+    with TestClient(app) as client:
+        response = client.get(f"/api/cases/{CASE_ID}")
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert str(tmp_path) not in detail
+        assert "broken_assets_private_location" not in detail
+        assert "judge_output_format.json" not in detail
+
+
+def test_api_invalid_case_identifier_is_graceful(
+    synthetic_asset_dir: Path, tmp_path: Path
+) -> None:
+    with _client(synthetic_asset_dir, tmp_path) as client:
+        for bad_id in ("BAD.ID", "BAD%20ID", "..%2Fsecret"):
+            response = client.get(f"/api/cases/{bad_id}")
+            assert response.status_code in {400, 404}
+            detail = response.json()["detail"]
+            assert str(synthetic_asset_dir) not in detail
+            assert "Traceback" not in detail
+
+
+def test_api_validation_errors_do_not_echo_secret_input(
+    synthetic_asset_dir: Path, tmp_path: Path
+) -> None:
+    with _client(synthetic_asset_dir, tmp_path) as client:
+        sheet = client.get(f"/api/cases/{CASE_ID}").json()
+        sheet["extra_secret"] = "Authorization: Bearer SUPER_SECRET_VALUE"
+        response = client.post("/api/runs", json={"charge_sheet": sheet})
+        assert response.status_code == 422
+        assert "SUPER_SECRET_VALUE" not in response.text
+        assert response.json()["detail"] == "Invalid request data"
+        assert response.json()["errors"]
+
+
+def test_api_unexpected_error_is_sanitized(
+    synthetic_asset_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = create_app(
+        asset_dir=synthetic_asset_dir,
+        db_path=tmp_path / "unexpected_error.db",
+    )
+
+    async def boom(*args, **kwargs):
+        del args, kwargs
+        raise RuntimeError(
+            "Traceback /home/private/path Authorization: Bearer SUPER_SECRET_TOKEN"
+        )
+
+    monkeypatch.setattr(app.state.orchestrator, "run", boom)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/runs", json={"case_id": CASE_ID})
+        assert response.status_code == 500
+        detail = response.json()["detail"]
+        assert "Traceback" not in detail
+        assert "SUPER_SECRET_TOKEN" not in detail
+        assert "/home/private/path" not in detail
+        assert "Internal server error" in detail
+
+
+def test_unsupported_modes_are_rejected_not_replaced_with_mock(
+    synthetic_asset_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRIBUNAL_LLM_MODE", "live")
+    with pytest.raises(LLMClientError):
+        create_app(
+            asset_dir=synthetic_asset_dir,
+            db_path=tmp_path / "unsupported_mode.db",
+        )
+
+    class _LiveClient(MockLLMClient):
+        execution_mode = "live"
+        model_configuration = {"provider": "fake", "mode": "live", "model": "x"}
+
+    monkeypatch.setenv("TRIBUNAL_LLM_MODE", "mock")
+    with pytest.raises(UnsupportedExecutionModeError):
+        create_app(
+            asset_dir=synthetic_asset_dir,
+            db_path=tmp_path / "unsupported_client.db",
+            llm_client=_LiveClient(),
+        )

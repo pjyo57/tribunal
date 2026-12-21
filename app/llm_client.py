@@ -13,6 +13,10 @@ class LLMClientError(RuntimeError):
     pass
 
 
+class UnsupportedExecutionModeError(LLMClientError):
+    pass
+
+
 @dataclass(frozen=True)
 class LLMRequest:
     agent_id: str
@@ -21,6 +25,9 @@ class LLMRequest:
 
 
 class LLMClient(ABC):
+    execution_mode: str = "unspecified"
+    model_configuration: dict[str, Any] = {}
+
     @abstractmethod
     async def complete(self, request: LLMRequest) -> str:
         """Return the raw model output as text (expected to be JSON)."""
@@ -33,6 +40,13 @@ class MockLLMClient(LLMClient):
     labeled with a deterministic hash-derived verdict for judges and with
     "[MOCK OUTPUT]" in textual fields.
     """
+
+    execution_mode = "mock"
+    model_configuration = {
+        "provider": "mock",
+        "mode": "mock",
+        "model": "deterministic-mock",
+    }
 
     def __init__(
         self,
@@ -199,17 +213,27 @@ class OpenRouterConfig:
 class OpenRouterLLMClient(LLMClient):
     """Configuration placeholder for future live OpenRouter integration.
 
-    Live model calls are intentionally not implemented in Task 003.
+    Live model calls are intentionally not implemented in Task 003/004.
     """
+
+    execution_mode = "live"
 
     def __init__(self, config: OpenRouterConfig | None = None) -> None:
         self.config = config or OpenRouterConfig.from_env()
 
+    @property
+    def model_configuration(self) -> dict[str, Any]:
+        return {
+            "provider": "openrouter",
+            "mode": "live",
+            "model": self.config.model,
+            "base_url": self.config.base_url,
+        }
+
     async def complete(self, request: LLMRequest) -> str:
         del request
         raise LLMClientError(
-            "Live OpenRouter execution is not implemented in Task 003; "
-            "use deterministic mock mode."
+            "Live OpenRouter execution is not implemented; use deterministic mock mode."
         )
 
 
@@ -219,9 +243,9 @@ def build_llm_client(mode: str | None = None) -> LLMClient:
         return MockLLMClient()
     if resolved == "openrouter":
         raise LLMClientError(
-            "Live OpenRouter execution is not implemented in Task 003; "
+            "Live OpenRouter execution is not implemented; "
             "set TRIBUNAL_LLM_MODE=mock."
         )
-    raise LLMClientError(
+    raise UnsupportedExecutionModeError(
         f"Unsupported TRIBUNAL_LLM_MODE {resolved!r}; supported mode: mock"
     )

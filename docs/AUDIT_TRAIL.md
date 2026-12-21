@@ -396,3 +396,216 @@ Resolve identified issues before live model execution.
 
 Mock execution does not establish genuine reasoning quality
 or semantic factual grounding.
+
+## Turn 004 — Backend Hardening and Tribunal Frontend
+
+Date: 2026-12-21
+
+### Intent
+
+Implement approved Task 004: targeted backend hardening and a
+complete responsive mock-mode Tribunal frontend, with regression tests,
+local verification and documentation updates. No live LLM calls,
+deployment, commit or push.
+
+### Pre-run Git Reference
+
+`38e452b` — Specify Tribunal frontend design and backend hardening
+requirements.
+
+### Context Read
+
+- `AGENTS.md`
+- `SPECIFICATION.md`
+- `README.md`
+- `docs/DESIGN.md`
+- `docs/VERIFICATION.md`
+- `docs/AUDIT_TRAIL.md`
+- `docs/agent_tasks/004_frontend_and_hardening.md`
+- Existing structured case assets under `assets/private/`
+- Existing backend modules and tests under `app/` and `tests/`
+
+### Decisions and Assumptions
+
+- Preserve all Task 003 workflow invariants: exactly four independent
+  advocates, exactly three independently context-isolated judges,
+  identical charge-sheet snapshots, validation barrier before judges,
+  persisted partial/failed runs, and no aggregation, ranking, voting or
+  combined verdict.
+- Mock mode remains the only supported execution mode. The orchestrator
+  derives execution mode and model metadata from the configured client
+  and rejects unsupported clients rather than hardcoding "mock".
+- Safe case-ID validation uses `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` and
+  resolved-path containment under each asset subdirectory.
+- Prompt hierarchy separates trusted system/workflow/output instructions
+  from untrusted charge-sheet, profile and generated-advocate data.
+- Hindsight exclusion is implemented as a sentence-level runtime
+  sanitizer for post-decision profile sentences without modifying
+  private source assets. This is a heuristic, not semantic rewriting.
+- API error handling returns safe details and redacts secret-like model
+  configuration values; unexpected errors return a generic 500 response.
+- `AgentExecutionStatus` gains optional display metadata (`side`,
+  `title`, `speaks_for`, `based_on`) so the frontend reads case-specific
+  labels from the run record instead of embedding case facts or names.
+- Frontend is plain HTML, CSS and JavaScript served by FastAPI with no
+  new dependencies and no build step. Dynamic DOM is built with
+  `textContent` and no `innerHTML`.
+- Current charge-sheet edits are submitted for new runs; fact-reference
+  dialogs read the submitted run snapshot so historical runs remain
+  traceable after further edits.
+- Human-judgment reflection is intentionally browser-local and never
+  persisted.
+
+### Actions
+
+Updated backend:
+
+- `app/asset_loader.py` — case-ID validation and safe directory
+  containment.
+- `app/llm_client.py` — execution-mode metadata defaults and
+  `UnsupportedExecutionModeError`; mock/live modes reported by clients.
+- `app/orchestrator.py` — client-derived execution metadata, secret
+  redaction, unsupported-mode rejection, profile-derived agent display
+  metadata.
+- `app/prompts.py` — trusted/untrusted prompt structure, post-decision
+  profile sentence sanitizer.
+- `app/main.py` — sanitized error handlers, explicit `/` `/styles.css`
+  `/app.js` routes, no private directory static exposure.
+- `app/schemas.py` — optional display/traceability metadata on agent
+  execution status.
+- `.env.example` — updated scope comment for Task 004.
+
+Created frontend:
+
+- `frontend/index.html`
+- `frontend/styles.css`
+- `frontend/app.js`
+
+Updated tests:
+
+- `tests/conftest.py`
+- `tests/test_api.py`
+- `tests/test_orchestrator.py`
+- `tests/test_prompts_and_validation.py`
+- `tests/test_schemas_and_assets.py`
+- `tests/test_frontend.py` (new)
+
+Updated documentation:
+
+- `README.md`
+- `AGENTS.md`
+- `docs/DESIGN.md`
+- `docs/VERIFICATION.md`
+- `docs/AUDIT_TRAIL.md`
+
+### Verification
+
+- `.venv/bin/pytest -q` passed: 81 tests, 2 dependency deprecation
+  warnings, 2.87 seconds.
+- The same 81 tests passed with `assets/private` temporarily moved
+  aside: 2.93 seconds.
+- `.venv/bin/python -m compileall -q app tests` and
+  `node --check frontend/app.js` succeeded.
+- Runtime prompt inspection confirmed the private Grey Worm
+  post-decision sentence was excluded from advocate messages,
+  pre-decision background and role instructions remained, the original
+  asset was unchanged, and trusted/untrusted hierarchy sections were
+  present. No live model call was made.
+- Local real-server mock smoke test on port 8124 passed: `/`,
+  `/styles.css`, `/app.js`, `/health`, `/api/cases`,
+  `/api/cases/TRB-JS-001`, edited-charge-sheet `POST /api/runs`,
+  run retrieval/history, `/docs` and `/openapi.json` worked. The run
+  completed with 4 advocates and 3 separate judge verdicts, preserved
+  the edited snapshot, and exposed no aggregation fields. Private and
+  unintended paths returned HTTP 404.
+- Verified smoke run ID:
+  `c7bd42c2-018a-4120-a19b-18cad87f3f07`; status `completed`; mode
+  `mock`; timestamps
+  `2026-12-21T09:38:39.436018+00:00` to
+  `2026-12-21T09:38:39.484668+00:00`.
+- `git check-ignore` confirmed `assets/private/`, `data/tribunal.db`,
+  `.venv` and `.env` remain ignored.
+- Browser automation availability check found no Chromium/Chrome/Firefox
+  executable and no Playwright/Selenium module. No automated browser
+  or visual verification was performed or claimed.
+
+### Remaining Limitations
+
+- Manual browser verification (desktop, mobile, loading/error states,
+  editor, fact traceability, judge presentation, history, keyboard and
+  accessibility checks) remains pending; checklist is recorded in
+  `docs/VERIFICATION.md`.
+- Prompt hindsight removal is heuristic; private profile semantics are
+  not fully re-authored.
+- Mock outputs are deterministic fixtures and do not establish genuine
+  reasoning quality or semantic factual grounding.
+- Live OpenRouter integration, deployment, Git commit and Git push
+  remain outside Task 004 scope.
+
+### Outcome
+
+Task 004 implementation and local automated/real-server verification
+complete. Working-tree changes await human review. No commit or push
+was made.
+
+### Task 004 — Independent Human Verification
+
+Date: 2026-12-21
+
+The developer independently executed automated tests,
+Python compilation, JavaScript syntax validation,
+Git checks and desktop browser verification.
+
+Observed results:
+
+- 81 automated tests passed in 3.02 seconds.
+- Two non-blocking dependency deprecation warnings.
+- Python compilation passed.
+- JavaScript syntax validation passed.
+- Git whitespace checks passed.
+- No private course assets were tracked.
+
+Browser verification:
+
+- Tribunal homepage rendered successfully.
+- Official charge sheet displayed correctly.
+- Mock execution mode was clearly identified.
+- Four independent advocate outputs were displayed.
+- Advocate counterarguments, doubts and closing
+  statements were expandable.
+- Evidence reference F-01 resolved to the correct
+  submitted charge-sheet snapshot.
+- Three independent judge verdicts were displayed.
+- Run history was accessible.
+- No collective verdict was displayed.
+- Human reflection remained separate from agent execution.
+
+Verified browser run:
+ae0f901e-58b7-41d1-8a74-ee93e981914b
+
+Execution mode: mock
+Run status: completed
+
+Human design review:
+
+The charcoal, ivory and antique-gold visual identity
+was accepted. Defense and prosecution are visually
+distinguished, and the three judges receive equal
+visual prominence.
+
+Remaining verification and improvements:
+
+- Manual charge-sheet editing and reset verification.
+- Mobile responsiveness verification.
+- Check judge panel overflow at narrower widths.
+- Remove redundant open-question identifiers.
+- Consider navigation between long page sections.
+- Evaluate rendering of genuine model-generated outputs.
+- Evaluate semantic factual grounding during live execution.
+
+Decision:
+
+Approve Task 004 as the verified mock-mode application
+baseline. Proceed to live LLM integration.
+
+Mock outputs do not establish genuine reasoning quality.

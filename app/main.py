@@ -4,19 +4,24 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.asset_loader import (
     AssetConfigurationError,
     AssetLoader,
     CaseAssets,
     CaseNotFoundError,
+    InvalidCaseIdError,
 )
 from app.llm_client import LLMClient, LLMClientError, MockLLMClient
 from app.orchestrator import TribunalOrchestrator
 from app.schemas import CaseSummary, ChargeSheet, RunCreateRequest, RunRecord
-from app.storage import SQLiteStorage
+from app.storage import SQLiteStorage, sanitize_error
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
+FRONTEND_DIR = ROOT_DIR / "frontend"
 
 
 def create_app(
@@ -28,55 +33,131 @@ def create_app(
     mode = os.getenv("TRIBUNAL_LLM_MODE", "mock").strip().lower()
     if mode != "mock":
         raise LLMClientError(
-            f"Unsupported TRIBUNAL_LLM_MODE {mode!r}; Task 003 supports mock mode only"
+            f"Unsupported TRIBUNAL_LLM_MODE {mode!r}; only mock mode is currently supported"
         )
     if db_path is None:
         db_path = os.getenv("TRIBUNAL_DB_PATH") or (ROOT_DIR / "data" / "tribunal.db")
     loader = asset_loader or AssetLoader(asset_dir)
     storage = SQLiteStorage(db_path)
+    resolved_client = llm_client or MockLLMClient()
     orchestrator = TribunalOrchestrator(
-        llm_client=llm_client or MockLLMClient(),
+        llm_client=resolved_client,
         storage=storage,
-        execution_mode="mock",
-        model_configuration={
-            "provider": "mock",
-            "mode": "mock",
-            "model": "deterministic-mock",
-        },
     )
 
     app = FastAPI(
         title="Tribunal API",
-        version="0.1.0",
+        version="0.2.0",
         description=(
             "Backend for independent multi-perspective moral and political "
-            "judgment. Mock mode is used in Task 003; verdicts are never "
-            "aggregated or replaced by an automated final judgment."
+            "judgment. Mock mode is currently the only supported mode; "
+            "verdicts are never aggregated or replaced by an automated final "
+            "judgment."
         ),
     )
     app.state.asset_loader = loader
     app.state.storage = storage
     app.state.orchestrator = orchestrator
-    app.state.execution_mode = mode
+    app.state.execution_mode = orchestrator.execution_mode
+    app.state.llm_client = resolved_client
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request, exc: RequestValidationError
+    ) -> JSONResponse:
+        del request
+        errors = []
+        for error in exc.errors():
+            location = ".".join(str(part) for part in error.get("loc", ())) or "<request>"
+            errors.append(
+                {
+                    "loc": location,
+                    "msg": sanitize_error(str(error.get("msg", "invalid value"))),
+                    "type": str(error.get("type", "value_error")),
+                }
+            )
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid request data", "errors": errors},
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(
+        request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        del request
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": sanitize_error(detail)},
+            headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request, exc: Exception) -> JSONResponse:
+        del request, exc
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": (
+                    "Internal server error. The request could not be completed; "
+                    "check server logs and configuration."
+                )
+            },
+        )
 
     def load_assets(case_id: str) -> CaseAssets:
         try:
             return loader.load_case(case_id)
+        except InvalidCaseIdError as exc:
+            raise HTTPException(
+                status_code=400, detail="Invalid case identifier."
+            ) from exc
         except CaseNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail="Case not found.") from exc
         except AssetConfigurationError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503, detail=asset_error_detail(exc)
+            ) from exc
+
+    def asset_error_detail(exc: AssetConfigurationError) -> str:
+        if "does not exist" in str(exc):
+            return "The asset directory does not exist or case assets are unavailable."
+        return "Case asset configuration is invalid or incomplete."
+
+    @app.get("/")
+    async def frontend_index() -> FileResponse:
+        return FileResponse(
+            FRONTEND_DIR / "index.html",
+            media_type="text/html; charset=utf-8",
+        )
+
+    @app.get("/styles.css", include_in_schema=False)
+    async def frontend_styles() -> FileResponse:
+        return FileResponse(
+            FRONTEND_DIR / "styles.css",
+            media_type="text/css; charset=utf-8",
+        )
+
+    @app.get("/app.js", include_in_schema=False)
+    async def frontend_script() -> FileResponse:
+        return FileResponse(
+            FRONTEND_DIR / "app.js",
+            media_type="application/javascript; charset=utf-8",
+        )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "execution_mode": mode}
+        return {"status": "ok", "execution_mode": orchestrator.execution_mode}
 
     @app.get("/api/cases", response_model=list[CaseSummary])
     async def list_cases() -> list[CaseSummary]:
         try:
             return loader.list_cases()
         except AssetConfigurationError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503, detail=asset_error_detail(exc)
+            ) from exc
 
     @app.get("/api/cases/{case_id}", response_model=ChargeSheet)
     async def get_case(case_id: str) -> ChargeSheet:

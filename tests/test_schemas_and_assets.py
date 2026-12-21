@@ -10,6 +10,7 @@ from app.asset_loader import (
     AssetConfigurationError,
     AssetLoader,
     CaseNotFoundError,
+    InvalidCaseIdError,
 )
 from app.schemas import ChargeSheet, count_sentences, count_words
 from conftest import CASE_ID, write_synthetic_assets
@@ -157,3 +158,48 @@ def test_asset_loader_from_environment(
     monkeypatch.setenv("TRIBUNAL_ASSET_DIR", str(synthetic_asset_dir))
     assets = AssetLoader().load_case(CASE_ID)
     assert len(assets.advocates) == 4
+
+
+@pytest.mark.parametrize(
+    "bad_case_id",
+    [
+        "",
+        ".",
+        "..",
+        "../TRB-JS-001",
+        "..\\TRB-JS-001",
+        "/etc/passwd",
+        "TRB/JS",
+        "TRB\\JS",
+        "TRB JS",
+        "../../outside",
+        "CASE.JSON",
+        "A" * 65,
+        "TRB-JS-001\x00",
+    ],
+)
+def test_invalid_case_identifiers_are_rejected_before_path_use(
+    synthetic_asset_dir: Path, bad_case_id: str
+) -> None:
+    loader = AssetLoader(synthetic_asset_dir)
+    with pytest.raises(InvalidCaseIdError):
+        loader.load_case(bad_case_id)
+
+
+def test_symlinked_case_directory_cannot_escape_asset_root(
+    synthetic_asset_dir: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside_case"
+    outside.mkdir()
+    (outside / "charge_sheet.json").write_text("{}", encoding="utf-8")
+    link = synthetic_asset_dir / "cases" / "evilcase"
+    link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(InvalidCaseIdError):
+        AssetLoader(synthetic_asset_dir).load_case("EVILCASE")
+
+
+def test_unsupported_case_id_is_graceful_error_not_path_error(
+    synthetic_asset_dir: Path,
+) -> None:
+    with pytest.raises(CaseNotFoundError, match="not found"):
+        AssetLoader(synthetic_asset_dir).load_case("VALID-BUT-MISSING")

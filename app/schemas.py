@@ -279,6 +279,10 @@ class AgentExecutionStatus(StrictModel):
     agent_role: Literal["advocate", "judge"]
     name: NonEmptyStr
     status: AgentStatusValue
+    side: Literal["defense", "prosecution"] | None = None
+    title: str | None = None
+    speaks_for: str | None = None
+    based_on: str | None = None
     output: AdvocateOutput | JudgeOutput | None = None
     error: str | None = None
     started_at: str | None = None

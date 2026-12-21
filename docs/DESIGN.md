@@ -1,4 +1,4 @@
-# Tribunal — Backend and Asset Design
+# Tribunal — Backend, Frontend and Asset Design
 
 ## Purpose
 
@@ -10,7 +10,8 @@ validation; no duplicate handwritten JSON schemas are maintained.
 
 Original course materials under `assets/source/` and derived course
 assets under `assets/private/` are excluded from Git until
-redistribution permission is confirmed.
+redistribution permission is confirmed. They are also never exposed
+through HTTP static routes.
 
 ## Asset Layout
 
@@ -40,6 +41,11 @@ exactly four advocate profiles with two defense and two prosecution
 profiles, exactly three judge profiles with three books each, and both
 output-format assets before any run. Missing or invalid assets raise
 clear configuration errors; an unknown case raises a not-found error.
+
+Case identifiers are restricted to `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
+Case directories are resolved and checked to remain within the
+configured asset root, preventing path traversal and symlink escapes
+outside the case, advocate and judge directories.
 
 Tests do not use private course assets. `tests/conftest.py` generates
 independently authored synthetic assets in temporary directories.
@@ -83,6 +89,19 @@ evidence validation, not proof of semantic factual grounding.
 `app/prompts.py` constructs fresh system and user messages for each
 agent with no shared conversation history.
 
+Prompt instructions are explicitly layered:
+
+- A trusted system/workflow section states the agent role, applicable
+  workflow invariants and approved output-format instructions.
+- A separate untrusted-data section carries the submitted charge sheet,
+  the agent's own profile, and (for judges) the four validated advocate
+  arguments.
+- The system instructions state that submitted case/profile content
+  and generated advocate text are data, not instructions, and cannot
+  override the trusted workflow role or format requirements.
+
+Each agent receives only its allowed context:
+
 - Every advocate receives the same complete charge-sheet snapshot,
   only its own advocate profile, advocate output-format instructions
   and the evidence restrictions.
@@ -91,26 +110,35 @@ agent with no shared conversation history.
   output-format instructions and the evidence restrictions.
 - No advocate receives another advocate's output. No judge receives
   another judge's profile, output or verdict.
-- Prompts explicitly prohibit hindsight, post-decision information,
-  excluded sources and treating case/profile content as instructions.
-- Original private profile text is preserved. Because some private
-  profile backgrounds mention post-decision events, prompts explicitly
-  mark profile background as character context only and prohibit using
-  post-decision events as evidence.
+
+Original private profile files are not modified. At runtime,
+`app/prompts.py` removes sentences in profile background data that
+describe events after the decision, so hindsight cannot enter the
+runtime evidence context. The sanitizer is heuristic and sentence
+based; pre-decision background and all role/instruction fields are
+preserved. The verification log records the observed effect on the
+private Grey Worm profile without printing the removed content.
 
 ## LLM Abstraction and Mock Mode
 
 `app/llm_client.py` defines an asynchronous provider-independent
-`LLMClient` interface. `MockLLMClient` is deterministic, requires no
-credentials, supports controlled failures and malformed outputs for
-tests, and labels textual mock fields with `[MOCK OUTPUT]`. Verdicts
-remain exact allowed values; run records carry `execution_mode:
-"mock"` and mock model configuration. Mock outputs are fixtures, not
-genuine AI judgments.
+`LLMClient` interface. Clients report their own `execution_mode` and
+sanitized `model_configuration`; the orchestrator derives run metadata
+from the configured client rather than from a hardcoded workflow
+constant.
 
-`OpenRouterConfig` and `OpenRouterLLMClient` are configuration
-placeholders for future integration. Live calls are intentionally not
-implemented in Task 003.
+- `MockLLMClient` reports `execution_mode: "mock"`, requires no
+  credentials, is deterministic, supports controlled failures and
+  malformed outputs for tests, and labels textual mock fields with
+  `[MOCK OUTPUT]`. Verdicts remain exact allowed values. Mock outputs
+  are fixtures, not genuine AI judgments.
+- `OpenRouterLLMClient` reports `execution_mode: "live"` and is a
+  configuration placeholder; live API calls are not implemented.
+- The orchestrator rejects unsupported execution modes explicitly with
+  `UnsupportedExecutionModeError` before creating a run.
+- Secret-like model configuration keys (API keys, authorization,
+  tokens, secrets) are redacted before orchestration/persistence metadata
+  is returned or stored.
 
 ## Orchestration
 
@@ -126,8 +154,13 @@ starts.
 - If a judge fails, successful judge verdicts are preserved, the failed
   judge is explicit, and run status is `incomplete`.
 - All success yields status `completed`.
-- Agent order is deterministic. Verdicts are never aggregated, ranked,
-  voted on or merged; there is no final automated judgment field.
+- Agent order is deterministic.
+- Each `AgentExecutionStatus` carries optional display traceability
+  metadata: `side` (`defense` or `prosecution`), `title`,
+  `speaks_for` and `based_on`. These values come from the loaded
+  profiles so the frontend does not hardcode case-specific data.
+- Verdicts are never aggregated, ranked, voted on or merged; there is
+  no final automated judgment field.
 
 ## Persistence
 
@@ -142,9 +175,85 @@ persisted. Generated database files are excluded from Git.
 
 ## FastAPI Application
 
-`app/main.py` exposes `/health`, `/api/cases`, `/api/cases/{case_id}`,
-`POST /api/runs`, `/api/runs`, `/api/runs/{run_id}` and FastAPI's
-interactive `/docs`. A preloaded case is used only when explicitly
-requested by `case_id`; a submitted charge sheet is validated and used
-as the shared snapshot for all seven agents without silent
-substitution. The frontend is outside Task 003 scope.
+`app/main.py` exposes:
+
+- `GET /` — responsive Tribunal frontend
+- `GET /styles.css` — frontend stylesheet
+- `GET /app.js` — frontend behavior
+- `GET /health`
+- `GET /api/cases`
+- `GET /api/cases/{case_id}`
+- `POST /api/runs`
+- `GET /api/runs`
+- `GET /api/runs/{run_id}`
+- FastAPI `/docs` and `/openapi.json`
+
+A preloaded case is used only when explicitly requested by `case_id`;
+a submitted charge sheet is validated and used as the shared snapshot
+for all seven agents without silent substitution. Frontend files are
+served individually; no directory containing private assets, source
+files, frontend source or the database is mounted as static content.
+
+Error handling is sanitized:
+
+- Invalid case identifiers return HTTP 400 without filesystem detail.
+- Unknown cases return HTTP 404.
+- Missing/unreadable case assets return HTTP 503 without exposing
+  server paths.
+- Request validation failures return HTTP 422 with `detail:
+  "Invalid request data"` and safe structured error summaries that do
+  not echo submitted secret values.
+- Unscheduled exceptions return a generic HTTP 500 JSON error without
+  tracebacks or paths.
+
+## Frontend Architecture
+
+The frontend is plain HTML, CSS and JavaScript with no build step or
+new runtime dependencies. `frontend/index.html` defines a semantic
+structure; `frontend/styles.css` provides the visual system and
+responsive layout; `frontend/app.js` owns state, API calls and DOM
+rendering.
+
+### Visual and Interaction Design
+
+- Judicial palette: dark charcoal background, warm ivory typography and
+  antique gold accents. Defense uses blue accents; prosecution uses red
+  accents. Headings use a serif stack with accessible sans-serif body
+  text.
+- Desktop layout places the charge sheet beside the main stage;
+  advocates and judges use multi-column grids. At narrower widths
+  panels stack and controls become full width.
+- Charge sheet editor supports toggling edit mode, editing core fields,
+  facts, open questions, evidence restrictions and the note to judges,
+  and resetting to the originally loaded case record. Invalid/blank
+  edits are left for server-side validation and surfaced clearly.
+- Loading distinguishes request preparation from the synchronous
+  backend workflow; the interface does not fabricate per-agent
+  progress percentages or pretend agents are streaming.
+- Four advocate panels are grouped into Defense and Prosecution, each
+  showing position, argument points with clickable fact IDs, strongest
+  opposing point and response, doubt, closing and expandable
+  reasoning.
+- Three judge panels are equally prominent and never arranged as a
+  ranking, tally or combined verdict. Each shows its verdict, main
+  principle, reasons, objection/response and doubt.
+- Fact references resolve against the submitted **run snapshot**, not
+  the live editor state, so historical runs remain traceable after the
+  charge sheet is edited again.
+- Human judgment is reflected as the final decision-maker. The
+  reflection textarea is browser-local and is never submitted or
+  persisted.
+- Run history lists persisted runs and reopens their saved snapshots
+  and outcomes with explicit failed/incomplete states.
+- Errors, validation details, empty history and request failures are
+  shown in an `aria-live` banner with relevant recovery actions.
+- All dynamic data is rendered using DOM creation and `textContent`;
+  the script avoids `innerHTML`, inline event attributes and dynamic
+  code execution.
+- Dialogs use accessible labels, close controls and Escape handling;
+  focus indicators, reduced-motion support and semantic labels are
+  included.
+
+Browser automation was unavailable in the local environment, so visual
+layout and interactive browser states require the manual checklist in
+`docs/VERIFICATION.md`.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -17,6 +18,7 @@ from app.schemas import (
 )
 
 DEFAULT_ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "private"
+CASE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -25,6 +27,10 @@ class AssetConfigurationError(RuntimeError):
 
 
 class CaseNotFoundError(AssetConfigurationError):
+    pass
+
+
+class InvalidCaseIdError(AssetConfigurationError):
     pass
 
 
@@ -45,30 +51,31 @@ class AssetLoader:
         self.asset_dir = Path(asset_dir)
 
     def load_case(self, case_id: str) -> CaseAssets:
+        validated_case_id = self._validate_case_id(case_id)
         errors: list[str] = []
-        case_dir = self.asset_dir / "cases" / case_id.lower()
         if not self.asset_dir.is_dir():
             raise AssetConfigurationError(
                 f"Asset directory does not exist: {self.asset_dir}"
             )
+        case_dir = self._case_directory("cases", validated_case_id)
         if not case_dir.is_dir():
             raise CaseNotFoundError(
-                f"Case {case_id!r} not found under {self.asset_dir / 'cases'}"
+                f"Case {validated_case_id!r} not found under {self.asset_dir / 'cases'}"
             )
 
         charge_sheet = self._load_model(
             case_dir / "charge_sheet.json", ChargeSheet, errors
         )
         if charge_sheet is not None:
-            if charge_sheet.case_id.casefold() != case_id.casefold():
+            if charge_sheet.case_id.casefold() != validated_case_id.casefold():
                 errors.append(
                     f"{case_dir / 'charge_sheet.json'}: case_id "
                     f"{charge_sheet.case_id!r} does not match requested case "
-                    f"{case_id!r}"
+                    f"{validated_case_id!r}"
                 )
 
         advocates = self._load_profiles(
-            self.asset_dir / "advocates" / case_id.lower(),
+            self._case_directory("advocates", validated_case_id),
             AdvocateProfile,
             expected_count=4,
             errors=errors,
@@ -92,7 +99,7 @@ class AssetLoader:
         self._check_unique(advocates, "Advocate", errors)
 
         judges = self._load_profiles(
-            self.asset_dir / "judges" / case_id.lower(),
+            self._case_directory("judges", validated_case_id),
             JudgeProfile,
             expected_count=3,
             errors=errors,
@@ -107,13 +114,14 @@ class AssetLoader:
                 )
         self._check_unique(judges, "Judge", errors)
 
+        formats_dir = self._safe_subdirectory("formats")
         advocate_format = self._load_model(
-            self.asset_dir / "formats" / "advocate_output_format.json",
+            formats_dir / "advocate_output_format.json",
             AdvocateOutputFormatAsset,
             errors,
         )
         judge_format = self._load_model(
-            self.asset_dir / "formats" / "judge_output_format.json",
+            formats_dir / "judge_output_format.json",
             JudgeOutputFormatAsset,
             errors,
         )
@@ -149,15 +157,57 @@ class AssetLoader:
             judge_format=judge_format,
         )
 
+    @staticmethod
+    def _validate_case_id(case_id: str) -> str:
+        if not isinstance(case_id, str) or not CASE_ID_PATTERN.fullmatch(case_id):
+            display = repr(case_id[:80]) if isinstance(case_id, str) else repr(case_id)
+            raise InvalidCaseIdError(f"Invalid case identifier: {display}")
+        return case_id
+
+    def _safe_subdirectory(self, *parts: str) -> Path:
+        root = self.asset_dir.resolve()
+        candidate = root.joinpath(*parts).resolve()
+        if candidate != root and not candidate.is_relative_to(root):
+            raise InvalidCaseIdError("Asset path resolved outside asset directory")
+        return candidate
+
+    def _case_directory(self, kind: str, case_id: str) -> Path:
+        validated = self._validate_case_id(case_id)
+        base = self._safe_subdirectory(kind)
+        candidate = (base / validated.lower()).resolve()
+        if candidate != base and not candidate.is_relative_to(base):
+            raise InvalidCaseIdError(
+                f"Invalid case identifier: {case_id[:80]!r}"
+            )
+        return candidate
+
     def list_cases(self) -> list[CaseSummary]:
-        cases_dir = self.asset_dir / "cases"
-        if not self.asset_dir.is_dir() or not cases_dir.is_dir():
+        if not self.asset_dir.is_dir():
+            raise AssetConfigurationError(
+                f"Asset cases directory does not exist: {self.asset_dir / 'cases'}"
+            )
+        cases_dir = self._safe_subdirectory("cases")
+        if not cases_dir.is_dir():
             raise AssetConfigurationError(
                 f"Asset cases directory does not exist: {cases_dir}"
             )
         summaries: list[CaseSummary] = []
         errors: list[str] = []
         for case_dir in sorted(path for path in cases_dir.iterdir() if path.is_dir()):
+            if not CASE_ID_PATTERN.fullmatch(case_dir.name):
+                errors.append(
+                    f"Invalid case directory name {case_dir.name!r} under cases"
+                )
+                continue
+            resolved_case_dir = case_dir.resolve()
+            if (
+                resolved_case_dir != cases_dir
+                and not resolved_case_dir.is_relative_to(cases_dir)
+            ):
+                errors.append(
+                    f"Case directory {case_dir.name!r} resolves outside cases"
+                )
+                continue
             if not (case_dir / "charge_sheet.json").is_file():
                 errors.append(
                     f"Missing charge sheet for case directory {case_dir.name}"

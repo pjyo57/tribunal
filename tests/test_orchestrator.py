@@ -3,8 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from app.asset_loader import CaseAssets
-from app.llm_client import LLMClient, LLMClientError, LLMRequest, MockLLMClient
+from app.llm_client import (
+    LLMClient,
+    LLMClientError,
+    LLMRequest,
+    MockLLMClient,
+    UnsupportedExecutionModeError,
+)
 from app.orchestrator import TribunalOrchestrator
 from app.schemas import (
     AdvocateOutput,
@@ -284,6 +292,13 @@ def test_invalid_judge_output_is_explicit_failure(
 
 
 class _SecretLeakingClient(LLMClient):
+    execution_mode = "mock"
+    model_configuration = {
+        "provider": "mock",
+        "mode": "mock",
+        "model": "deterministic-mock",
+    }
+
     async def complete(self, request: LLMRequest) -> str:
         del request
         raise LLMClientError(
@@ -319,3 +334,45 @@ def test_list_runs_returns_persisted_records(
     listed = storage.list_runs()
     assert {record.run_id for record in listed} == {first.run_id, second.run_id}
     assert all(isinstance(record, RunRecord) for record in listed)
+
+
+class _CustomMockClient(MockLLMClient):
+    execution_mode = "mock"
+    model_configuration = {
+        "provider": "custom-mock-fixture",
+        "mode": "mock",
+        "model": "custom-test-model",
+        "api_key": "sk-customsecret123456789",
+    }
+
+
+class _UnsupportedModeClient(MockLLMClient):
+    execution_mode = "live"
+    model_configuration = {"provider": "fake", "mode": "live", "model": "x"}
+
+
+def test_orchestrator_derives_execution_metadata_from_client(
+    case_assets: CaseAssets,
+    storage: SQLiteStorage,
+) -> None:
+    client = _CustomMockClient()
+    orchestrator = TribunalOrchestrator(client, storage)
+    record = _run(orchestrator.run(case_assets.charge_sheet, case_assets))
+    assert record.execution_mode == "mock"
+    assert record.model_configuration["provider"] == "custom-mock-fixture"
+    assert record.model_configuration["model"] == "custom-test-model"
+    assert record.model_configuration["api_key"] == "[REDACTED]"
+    assert "sk-customsecret123456789" not in record.model_dump_json()
+    assert all(agent.side in {"defense", "prosecution"} for agent in record.advocates)
+    assert all(agent.title for agent in record.advocates)
+    assert all(agent.based_on for agent in record.judges)
+
+
+def test_orchestrator_rejects_unsupported_execution_mode_without_running(
+    case_assets: CaseAssets,
+    storage: SQLiteStorage,
+) -> None:
+    client = _UnsupportedModeClient()
+    with pytest.raises(UnsupportedExecutionModeError):
+        TribunalOrchestrator(client, storage)
+    assert storage.list_runs() == []

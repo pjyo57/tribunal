@@ -251,3 +251,278 @@ sanitization of credential-like error text.
   databases.
 - Live OpenRouter execution, frontend, deployment and Git commit/push
   remain outside Task 003 scope.
+
+## Task 004 — Backend Hardening and Tribunal Frontend
+
+Date: 2026-12-21
+
+### Commands and Actual Results
+
+1. Full automated suite after hardening and frontend work:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   81 passed, 2 warnings in 2.87s
+   ```
+
+   The warnings remain the two non-blocking dependency deprecation
+   warnings from Task 003 (FastAPI OpenTelemetry import and Starlette
+   TestClient/httpx compatibility).
+
+2. Same suite with private assets temporarily moved aside:
+
+   ```bash
+   # assets/private moved aside; restored after the command
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   81 passed, 2 warnings in 2.93s
+   ```
+
+   All tests run against synthetic fixtures and temporary databases;
+   private course assets are not required.
+
+3. Python and frontend JavaScript syntax checks:
+
+   ```bash
+   .venv/bin/python -m compileall -q app tests
+   node --check frontend/app.js
+   ```
+
+   Actual result: both commands exited successfully with no output.
+
+4. Runtime prompt/hindsight inspection against private profiles:
+
+   A Python script loaded `TRB-JS-001` through `AssetLoader` and built
+   the actual runtime advocate messages for `grey_worm` without making
+   any model call. Observed results:
+
+   ```text
+   grey_worm post-decision sentence excluded: True
+   grey_worm pre-decision background preserved: True
+   grey_worm role instructions preserved: True
+   original asset still unchanged: True
+   trusted hierarchy label present: True
+   untrusted charge sheet section present: True
+   ```
+
+   The original private asset was read only and not modified.
+
+5. Local real-server end-to-end smoke test (mock mode):
+
+   Started Uvicorn on `127.0.0.1:8124` with private assets and a
+   temporary SQLite database at
+   `/tmp/opencode/tribunal_task004_smoke.db`, then used HTTP requests:
+
+   ```bash
+   TRIBUNAL_ASSET_DIR="$PWD/assets/private" \
+   TRIBUNAL_DB_PATH=/tmp/opencode/tribunal_task004_smoke.db \
+   TRIBUNAL_LLM_MODE=mock \
+   .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8124
+   ```
+
+   Observed results:
+
+   - `GET /` returned HTTP 200 `text/html`; body included the Tribunal
+     title, subtitle, `/styles.css` and `/app.js` references.
+   - `GET /styles.css` returned HTTP 200 `text/css` (24,770 bytes);
+     `GET /app.js` returned HTTP 200 `application/javascript` (54,665
+     bytes).
+   - `GET /health` returned HTTP 200
+     `{"status":"ok","execution_mode":"mock"}`.
+   - `GET /api/cases` returned HTTP 200 with `TRB-JS-001`.
+   - `GET /api/cases/TRB-JS-001` returned HTTP 200 with 8 agreed facts
+     and 6 open questions.
+   - A charge-sheet copy with `note_to_judges` edited to append
+     ` [SMOKE EDIT]` was submitted to `POST /api/runs`. It returned
+     HTTP 201 with run ID
+     `c7bd42c2-018a-4120-a19b-18cad87f3f07`, status `completed`,
+     execution mode `mock`, 4 succeeded advocates (2 defense, 2
+     prosecution) and 3 succeeded judges:
+     - `judge_a` — `Duty and Right`, based on `Kant`, verdict
+       `JUSTIFIED`
+     - `judge_b` — `Harm and Liberty`, based on `Mill`, verdict
+       `NOT JUSTIFIED`
+     - `judge_c` — `Power and Responsibility`, based on `Arendt`,
+       verdict `JUSTIFIED`
+   - The stored charge-sheet snapshot contained the submitted edit,
+     confirming the edited snapshot was actually used as the shared
+     record. No aggregation/consensus/ranking/final-verdict keys were
+     present.
+   - Timestamps recorded for the smoke run:
+     `2026-12-21T09:38:39.436018+00:00` to
+     `2026-12-21T09:38:39.484668+00:00`.
+   - `GET /api/runs/{run_id}` returned the persisted completed run;
+     `GET /api/runs` returned 1 run containing that ID.
+   - `GET /docs` and `GET /openapi.json` returned HTTP 200 and the
+     OpenAPI paths included `/api/runs`.
+   - Private and unintended paths all returned HTTP 404:
+     `/assets/private/cases/trb-js-001/charge_sheet.json`,
+     `/assets/private/advocates/trb-js-001/grey_worm.json`,
+     `/assets/source/case_asset_pack.txt`, `/data/tribunal.db`, and
+     static-traversal variants.
+
+   The smoke run was deterministic mock mode. No live LLM call or API
+   credential was used.
+
+6. Browser automation availability check:
+
+   Commands searched for Chromium/Chrome/Firefox executables and for
+   Playwright/Selenium in Node and the virtual environment. Actual
+   result: no browser executable, Playwright, or Selenium was
+   available. Therefore no automated browser interaction or visual
+   verification was performed and none is claimed.
+
+### Automated Coverage Added in Task 004
+
+Tests now additionally cover:
+
+- Case-ID format validation, traversal attempts, and symlink escape
+  rejection in asset loading.
+- Client-derived execution mode and model metadata, without hardcoded
+  orchestrator mode labels.
+- Redaction of secret-like model configuration values.
+- Rejection of unsupported execution modes before run creation.
+- Explicit trusted/untrusted prompt hierarchy sections.
+- Runtime removal of post-decision profile sentences while preserving
+  pre-decision background, role instructions and original assets.
+- Sanitized invalid-request, case-ID, missing-asset and unexpected
+  error responses without path/credential leakage.
+- Frontend root, CSS and JavaScript content types and required
+  controls.
+- Frontend source avoiding case-specific embedded facts/names and
+  avoiding `innerHTML`.
+- Availability of core API/docs routes and HTTP 404 for private assets,
+  source assets, database, server source, and traversal paths.
+
+### Manual Browser Verification Checklist (Not Yet Performed)
+
+Automated tests verify backend behavior, routes and static-source
+properties, but not visual rendering or browser interactions. A human
+should run the following after starting the mock-mode app:
+
+```bash
+TRIBUNAL_ASSET_DIR=assets/private \
+TRIBUNAL_DB_PATH=/tmp/opencode/tribunal_browser_check.db \
+TRIBUNAL_LLM_MODE=mock \
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/`.
+
+#### Desktop Layout (width approximately 1280–1440 px)
+
+1. Confirm the charcoal, warm-ivory and antique-gold judicial theme,
+   serif headings, clear mock-mode badge/note, case selector showing
+   `TRB-JS-001`, and visible editor/action panels.
+2. Confirm the charge-sheet panel is beside or above the main stage
+   without overlap, horizontal scrolling or clipped controls. Check
+   defense/fact controls use blue accents and prosecution uses red;
+   color is not the only label.
+3. Toggle edit mode: edit the note, a fact, an open question and an
+   evidence restriction; verify changes remain visible across toggles.
+   Use **Reset to original** and confirm the original values return.
+   Refresh and confirm reset loads original assets again.
+4. Click **Convene the Tribunal** with blank required charge-sheet
+   content to exercise validation errors: expect a visible safe error
+   banner with structured detail, a visible **Review charge sheet**
+   recovery action, edited text preserved, and no results section
+   rendered as success.
+5. Restore valid content and convene. Observe the action disabled and
+   the loading panel explaining the two backend stages without fake
+   per-agent progress. When complete, confirm results appear with run
+   ID, `mock` mode label and completed status.
+6. Confirm exactly four advocate cards grouped under **Defense** (two)
+   and **Prosecution** (two). Each should show position, three argument
+   points, opposing point/response, doubt, closing, and an expandable
+   reasoning/evidence area.
+7. Click several fact-ID controls in advocate cards. Confirm each
+   opens a dialog showing the fact text from the **submitted run
+   snapshot**, and that Escape and the close control dismiss it. Then
+   edit the current charge sheet and click the older run's fact IDs
+   again: the dialog must still show the run-snapshot value.
+8. Confirm exactly three separate judge panels with equal visual
+   prominence: verdict, main principle, reasons, objection/response and
+   doubt. Verify there is no tally, majority, consensus, ranking,
+   combined verdict, recommendation or final automatic judgment.
+9. Confirm the human-judgment section labels the decision as the
+   user's. Type into the reflection field; verify via browser network
+   tools that no request is sent and that reloading does not restore
+   the reflection text.
+10. Open **Run history**, reopen a run, and confirm its original charge
+    sheet snapshot/results reload. Confirm an empty history shows an
+    explicit empty state rather than a blank panel.
+11. To view a partial/failed run state in the browser, optionally start
+    a temporary local harness with a controlled judge failure (not part
+    of committed app configuration):
+
+    ```bash
+    TRIBUNAL_LLM_MODE=mock .venv/bin/python - <<'PY'
+    import uvicorn
+    from app.llm_client import MockLLMClient
+    from app.main import create_app
+    app = create_app(llm_client=MockLLMClient(fail_agents={"judge_c"}))
+    uvicorn.run(app, host="127.0.0.1", port=8000)
+    PY
+    ```
+
+    Run the workflow and confirm the successful judge verdicts remain
+    visible, `judge_c` is shown as failed with a sanitized error, the
+    results summary marks the run failed/incomplete rather than
+    complete, and no combined verdict is generated.
+
+#### Mobile Layout (width approximately 320–430 px)
+
+1. Confirm no horizontal page overflow; panels stack, controls become
+   full width where appropriate, text wraps, and buttons remain tappable.
+2. Confirm the header, mock-mode notice, charge-sheet editor, action
+   buttons, loading panel and result summaries remain readable.
+3. Confirm advocate cards stack into one column; judge panels stack
+   into one column without implying ranking; fact dialogs and history
+   dialogs fit within the viewport and scroll internally if needed.
+4. Test fact-dialog open/close, edit/reset, convene, history reopen and
+   reflection input at mobile width.
+
+#### Error and Accessibility States
+
+1. Stop the backend while the page is open and click **Convene the
+   Tribunal**. Confirm a clear network error banner appears with a
+   recovery action instead of an endless spinner. Restart the backend
+   and confirm **Try again** retains the edited charge sheet and works.
+2. Use keyboard-only navigation (Tab/Shift+Tab, Enter/Space, Escape)
+   through charge-sheet fields, editor toggle, reset, convene, fact
+   buttons, expandable reasoning and dialogs. Confirm visible focus
+   outlines and logical focus order.
+3. Confirm dialogs have accessible names and close buttons; confirm
+   form labels are associated; confirm status/error regions are
+   announced; confirm reduced-motion preference removes or reduces
+   animations.
+4. Confirm success/failure/verdict text is understandable without
+   relying on color alone, and contrast is legible for body text,
+   labels, buttons and badges.
+
+### Limitations and Distinctions
+
+- Task 004 execution and smoke runs are deterministic **mock mode**
+  only. No live model output was produced or evaluated.
+- Automated tests validate structure, API behavior, file serving,
+  static-source safety properties and backend invariants. They do not
+  establish visual quality or real browser interaction; the manual
+  checklist above remains outstanding.
+- Prompt hindsight removal is a sentence-level heuristic applied to
+  runtime profile context; original private files remain unchanged.
+  It does not replace semantic review of profile content.
+- Responsive layout, focus order, contrast and loading/error visual
+  states require human browser verification.
+- The manual harness for a failed judge is a testing aid; the committed
+  app remains mock-only and does not expose an execution-mode switch.
+- Live OpenRouter integration, deployment, Git commit and push remain
+  outside Task 004 scope.

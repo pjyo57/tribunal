@@ -96,57 +96,61 @@ Completed:
 - Official case materials reviewed and structured case
   assets prepared and validated in Task 002.
 - Task 002 independently verified and approved.
-- Task 003 mock-mode FastAPI backend implemented and locally
-  verified: strict Pydantic v2 models, configurable asset loader,
-  independent prompts, deterministic mock LLM client, asynchronous
-  seven-agent orchestration, SQLite persistence, API endpoints and
-  automated tests.
+- Task 003 mock-mode FastAPI backend implemented, locally
+  verified, independently reviewed and approved.
+- Task 004 targeted backend hardening implemented with
+  regression tests.
+- Task 004 responsive Tribunal frontend implemented using
+  plain HTML, CSS and JavaScript served by FastAPI.
+- Task 004 automated tests executed: 81 passed, including
+  the full suite without private assets present.
+- Task 004 local real-server smoke test passed: root
+  frontend, static routes, charge-sheet loading, edited
+  charge-sheet submission, four advocates, three
+  independent judges, run retrieval/history, `/docs` and
+  private-asset 404 checks.
 
 Pending:
 
-- Human review of Task 003 and approval to commit.
+- Human review of Task 004 working-tree changes and
+  approval to commit.
+- Manual browser verification of visual layout and
+  interactive states (browser automation unavailable in
+  this environment; checklist is in `docs/VERIFICATION.md`).
 - Runtime live LLM configuration and OpenRouter integration.
-- Frontend development.
 - Deployment.
 
 ## Current Development Goal
 
-Review and verify the mock-mode Task 003 backend before
-introducing live model calls or frontend work.
+Review and verify the mock-mode Task 004 frontend and backend
+hardening before introducing live model calls or deployment.
 
 ## Task 003 — Backend Implementation
 
-The structured assets from Task 002 have been independently
-verified and approved.
-
-The active implementation instructions are in:
-
-docs/agent_tasks/003_backend_implementation.md
-
-Task 003 implementation is complete in the working tree and awaits
-human review. Mock mode requires no API credentials and makes no live
-model calls. Live model integration, frontend development, deployment
-and Git commit/push are outside the current task scope.
+Task 003 mock-mode backend baseline: commit `726fe55`.
+Verification: 52 automated tests passed, complete mock
+seven-agent workflow succeeded, persistence and retrieval
+succeeded.
 
 ## Task 004 — Frontend and Backend Hardening
 
-Task 003 has been independently verified and committed.
-
-Verified baseline: 726fe55.
-
-Independent verification:
-- 52 automated tests passed.
-- Complete mock seven-agent workflow succeeded.
-- Run persistence and retrieval succeeded.
-
-The active implementation instructions are:
+Task 004 implementation instructions:
 
 docs/agent_tasks/004_frontend_and_hardening.md
 
-Prioritize a functional, accessible frontend and
-targeted backend corrections.
+Task 004 implementation is complete in the working tree and
+awaits human review. Backend hardening resolves safe asset
+loading, execution-mode derivation, prompt instruction
+hierarchy, runtime hindsight exclusion and sanitized API
+errors. The frontend provides the charge-sheet editor,
+mock-mode labeling, independent advocate/judge displays,
+run-snapshot fact traceability, run history, human judgment
+reflection and explicit failure states.
 
-Preserve all existing workflow invariants.
-
-Live LLM integration and deployment remain outside
-the current task scope.
+Mock mode is the only supported execution mode. Live LLM
+integration, deployment, Git commit and push remain outside
+the current task scope. Browser automation was unavailable;
+no browser visual verification is claimed. Tests use
+independent synthetic assets and mocked model responses.
+Manual browser verification steps and remaining limitations
+are documented in `docs/VERIFICATION.md`.

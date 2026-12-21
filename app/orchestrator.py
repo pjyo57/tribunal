@@ -6,7 +6,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.asset_loader import CaseAssets
-from app.llm_client import LLMClient, LLMClientError, LLMRequest, MockLLMClient
+from app.llm_client import (
+    LLMClient,
+    LLMClientError,
+    LLMRequest,
+    MockLLMClient,
+    UnsupportedExecutionModeError,
+)
 from app.prompts import build_advocate_messages, build_judge_messages
 from app.schemas import (
     AdvocateOutput,
@@ -25,24 +31,47 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _sanitize_configuration(value: Any) -> Any:
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if any(
+                marker in lowered
+                for marker in ("api_key", "apikey", "authorization", "secret", "token")
+            ):
+                sanitized[key] = "[REDACTED]"
+            else:
+                sanitized[key] = _sanitize_configuration(item)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_configuration(item) for item in value]
+    if isinstance(value, str):
+        return sanitize_error(value)
+    return value
+
+
 class TribunalOrchestrator:
     def __init__(
         self,
         llm_client: LLMClient,
         storage: SQLiteStorage,
-        execution_mode: str = "mock",
-        model_configuration: dict[str, Any] | None = None,
     ) -> None:
         self.llm_client = llm_client
         self.storage = storage
+        execution_mode = getattr(llm_client, "execution_mode", None)
+        if execution_mode != "mock":
+            raise UnsupportedExecutionModeError(
+                f"Unsupported execution mode {execution_mode!r}; "
+                "only 'mock' is currently supported"
+            )
+        configuration = getattr(llm_client, "model_configuration", None)
+        if not isinstance(configuration, dict) or not configuration:
+            raise UnsupportedExecutionModeError(
+                "LLM client must provide a non-empty model_configuration"
+            )
         self.execution_mode = execution_mode
-        if model_configuration is None:
-            model_configuration = {
-                "provider": "mock" if execution_mode == "mock" else "configured",
-                "mode": execution_mode,
-                "model": "deterministic-mock" if execution_mode == "mock" else None,
-            }
-        self.model_configuration = dict(model_configuration)
+        self.model_configuration = _sanitize_configuration(configuration)
 
     async def run(self, charge_sheet: ChargeSheet, assets: CaseAssets) -> RunRecord:
         submitted_snapshot = ChargeSheet.model_validate(charge_sheet.model_dump())
@@ -62,6 +91,9 @@ class TribunalOrchestrator:
                 agent_role="advocate",
                 name=profile.name,
                 status="pending",
+                side=profile.side,
+                title=profile.title,
+                speaks_for=profile.speaks_for,
             )
             for profile in assets.advocates
         ]
@@ -71,13 +103,15 @@ class TribunalOrchestrator:
                 agent_role="judge",
                 name=profile.judge,
                 status="pending",
+                title=profile.title,
+                based_on=profile.based_on,
             )
             for profile in assets.judges
         ]
         record = RunRecord(
             run_id=run_id,
             case_id=submitted_snapshot.case_id,
-            execution_mode="mock",
+            execution_mode=self.execution_mode,
             status="running",
             created_at=created_at,
             completed_at=None,

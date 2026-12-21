@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Tribunal — examine one case through four independent advocates and three independent judges. The final judgment remains yours."
+    />
+    <title>Tribunal</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <header class="site-header">
+      <div class="brand">
+        <p class="eyebrow">Independent judicial deliberation</p>
+        <h1 class="brand-title">Tribunal</h1>
+        <p class="brand-subtitle">One case. Seven perspectives. Your judgment.</p>
+      </div>
+      <div class="header-controls" aria-label="Application controls">
+        <span id="mode-badge" class="mode-badge" hidden></span>
+        <div class="case-control">
+          <label for="case-select" class="control-label">Case</label>
+          <select id="case-select" class="select-control" disabled>
+            <option value="">Loading cases…</option>
+          </select>
+        </div>
+        <button id="history-button" class="button button--ghost" type="button">
+          Run history
+        </button>
+      </div>
+    </header>
+
+    <div id="mode-note" class="mode-note" role="note" hidden></div>
+
+    <main id="main" class="page-shell">
+      <div
+        id="banner-region"
+        class="banner-region"
+        aria-live="polite"
+        aria-atomic="true"
+      ></div>
+
+      <section
+        id="charge-section"
+        class="panel charge-panel"
+        aria-labelledby="charge-heading"
+      >
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Record before the Tribunal</p>
+            <h2 id="charge-heading" class="section-title">Charge sheet</h2>
+            <p id="charge-meta" class="section-meta"></p>
+          </div>
+          <div class="section-actions">
+            <button
+              id="edit-charge-button"
+              class="button button--ghost"
+              type="button"
+              aria-pressed="false"
+              disabled
+            >
+              Edit charge sheet
+            </button>
+            <button
+              id="reset-charge-button"
+              class="button button--ghost"
+              type="button"
+              disabled
+            >
+              Reset to original
+            </button>
+          </div>
+        </div>
+        <div id="charge-content" class="charge-content">
+          <p class="muted">Loading the case record…</p>
+        </div>
+      </section>
+
+      <section class="panel convene-panel" aria-labelledby="convene-heading">
+        <div class="convene-copy">
+          <p class="eyebrow">Next action</p>
+          <h2 id="convene-heading" class="section-title">Convene the Tribunal</h2>
+          <p id="convene-description">
+            Submit the reviewed charge sheet to four independent advocates. If
+            all four arguments validate, three independent judges will consider
+            the record and every argument.
+          </p>
+          <p class="fine-print">
+            The application never combines the judges' verdicts into a single
+            conclusion. The final judgment remains with you.
+          </p>
+        </div>
+        <div class="convene-action">
+          <button id="convene-button" class="button button--primary" type="button" disabled>
+            Convene the Tribunal
+          </button>
+          <p id="convene-hint" class="fine-print">
+            Preparing the case record…
+          </p>
+        </div>
+      </section>
+
+      <section
+        id="run-loading"
+        class="panel loading-panel"
+        role="status"
+        aria-live="polite"
+        hidden
+      >
+        <div class="spinner" aria-hidden="true"></div>
+        <div>
+          <h2 class="section-title">Convening the Tribunal</h2>
+          <p>
+            <strong>Stage 1:</strong> Four independent advocates receive the
+            same charge sheet and argue separately. Their outputs must all
+            validate before judging begins.
+          </p>
+          <p>
+            <strong>Stage 2:</strong> Three independent judges review the
+            original charge sheet and all four validated arguments separately.
+          </p>
+          <p id="loading-mode-note" class="fine-print"></p>
+        </div>
+      </section>
+
+      <section
+        id="results-section"
+        class="results-section"
+        aria-labelledby="results-heading"
+        hidden
+      >
+        <div class="results-header">
+          <p class="eyebrow">Tribunal record</p>
+          <h2 id="results-heading" class="section-title">Deliberation results</h2>
+        </div>
+
+        <div id="run-summary" class="panel run-summary"></div>
+
+        <details id="run-snapshot-details" class="panel snapshot-panel">
+          <summary>Review the submitted charge-sheet snapshot for this run</summary>
+          <div id="run-snapshot-content" class="snapshot-content"></div>
+        </details>
+
+        <section
+          id="advocates-section"
+          class="deliberation-section"
+          aria-labelledby="advocates-heading"
+        >
+          <div class="section-head section-head--stacked">
+            <div>
+              <p class="eyebrow">Stage 1</p>
+              <h3 id="advocates-heading" class="section-title">The Advocates</h3>
+              <p class="section-lede">
+                Four independent advocates received the same charge sheet. Each
+                argued without seeing any other advocate's output.
+              </p>
+            </div>
+          </div>
+          <div id="advocates-content" class="advocates-content"></div>
+        </section>
+
+        <section
+          id="judges-section"
+          class="deliberation-section"
+          aria-labelledby="judges-heading"
+        >
+          <div class="section-head section-head--stacked">
+            <div>
+              <p class="eyebrow">Stage 2</p>
+              <h3 id="judges-heading" class="section-title">The Judges</h3>
+              <p class="section-lede">
+                Three independent judges apply different philosophical
+                frameworks. Each verdict stands alone and is never aggregated,
+                ranked or merged.
+              </p>
+            </div>
+          </div>
+          <div id="judges-content" class="judges-content"></div>
+        </section>
+
+        <section
+          class="panel human-judgment"
+          aria-labelledby="human-judgment-heading"
+        >
+          <p class="eyebrow">Human judgment</p>
+          <h3 id="human-judgment-heading" class="human-title">
+            The final judgment is yours.
+          </h3>
+          <p>
+            The three judges apply distinct moral and political frameworks:
+            duty and right, harm and liberty, and power and responsibility.
+            They do not vote, rank one another or produce a collective verdict.
+            Weigh their reasoning against the factual record and reach your own
+            conclusion.
+          </p>
+          <div class="reflection-box">
+            <label for="reflection-input" class="control-label">
+              Your reflection <span class="fine-print">(not saved)</span>
+            </label>
+            <textarea
+              id="reflection-input"
+              class="textarea-control"
+              rows="4"
+              placeholder="Record your own reasoning here. This field stays in your browser and is never sent to the agents or saved."
+            ></textarea>
+            <p class="fine-print">
+              This reflection is not persisted, does not influence the agents
+              and does not trigger another run.
+            </p>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        Tribunal presents independent perspectives. It supports human judgment
+        and never replaces it.
+      </p>
+    </footer>
+
+    <dialog
+      id="history-dialog"
+      class="dialog history-dialog"
+      aria-labelledby="history-title"
+    >
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">Recorded sessions</p>
+          <h2 id="history-title" class="section-title">Run history</h2>
+        </div>
+        <button
+          id="history-close-button"
+          class="button button--ghost"
+          type="button"
+        >
+          Close
+        </button>
+      </div>
+      <div id="history-content" class="dialog-content">
+        <p class="muted">Loading run history…</p>
+      </div>
+    </dialog>
+
+    <dialog
+      id="fact-dialog"
+      class="dialog fact-dialog"
+      aria-labelledby="fact-title"
+    >
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">Evidence traceability</p>
+          <h2 id="fact-title" class="section-title">Charge-sheet fact</h2>
+        </div>
+        <button id="fact-close-button" class="button button--ghost" type="button">
+          Close
+        </button>
+      </div>
+      <div class="dialog-content">
+        <p id="fact-text" class="fact-dialog-text"></p>
+        <p id="fact-source" class="fine-print"></p>
+      </div>
+    </dialog>
+
+    <noscript>
+      <p class="noscript-message">
+        Tribunal requires JavaScript to load the charge sheet and run the
+        deliberation. The API remains available at <code>/api</code> and
+        <code>/docs</code>.
+      </p>
+    </noscript>
+  </body>
+</html>

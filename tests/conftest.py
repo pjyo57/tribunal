@@ -212,6 +212,14 @@ class RecordingLLMClient(LLMClient):
         self.inner = inner or MockLLMClient()
         self.calls: list[dict[str, Any]] = []
 
+    @property
+    def execution_mode(self) -> str:
+        return self.inner.execution_mode
+
+    @property
+    def model_configuration(self) -> dict[str, Any]:
+        return dict(self.inner.model_configuration)
+
     async def complete(self, request: LLMRequest) -> str:
         self.calls.append(
             {

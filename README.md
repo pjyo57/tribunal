@@ -25,17 +25,35 @@ specification-driven, iterative and auditable engineering.
 Task 002 structured case assets were prepared, independently
 verified and approved.
 
-Task 003 implemented and locally verified the backend in **mock
-mode**: strict Pydantic v2 validation, asset loading, independent
-prompt construction, deterministic mock LLM responses, asynchronous
-seven-agent orchestration, SQLite persistence, FastAPI endpoints and
-automated tests.
+Task 003 implemented and independently verified the backend in
+**mock mode**: strict Pydantic v2 validation, asset loading,
+independent prompt construction, deterministic mock LLM responses,
+asynchronous seven-agent orchestration, SQLite persistence, FastAPI
+endpoints and automated tests.
 
-The frontend, live OpenRouter calls and deployment are not
-implemented. Mock outputs are deterministic test fixtures, not
+Task 004 added targeted backend hardening and a complete responsive
+frontend served by FastAPI:
+
+- Safe case-identifier validation and asset-path confinement.
+- Execution mode and model metadata derived from the configured
+  client, with unsupported modes rejected explicitly.
+- Explicit prompt hierarchy distinguishing trusted workflow rules,
+  approved role instructions, and untrusted charge-sheet/generated
+  argument data.
+- Runtime removal of post-decision sentences from profile context
+  without modifying original private assets.
+- Sanitized API errors that do not expose internal paths, stack
+  traces or credential-like values.
+- Responsive judicial interface with an editable/resettable charge
+  sheet, mock-mode labeling, independent advocate and judge panels,
+  interactive fact traceability from the run snapshot, human
+  reflection (not persisted), run history and explicit failure states.
+
+Live OpenRouter calls, deployment and Git commit/push remain outside the
+current task scope. Mock outputs are deterministic test fixtures, not
 genuine AI judgments.
 
-## Local Backend Setup
+## Local Application Setup
 
 Use a local virtual environment and keep credentials out of Git:
 
@@ -48,7 +66,7 @@ Mock mode requires no API credentials. Private structured assets are
 ignored by Git; configure their location with `TRIBUNAL_ASSET_DIR`
 (see `.env.example`).
 
-Start the API in mock mode:
+Start the application in mock mode:
 
 ```bash
 TRIBUNAL_ASSET_DIR=assets/private \
@@ -57,10 +75,36 @@ TRIBUNAL_LLM_MODE=mock \
 .venv/bin/uvicorn app.main:app --reload
 ```
 
-Interactive API documentation is available at `/docs`.
+Open the application at `http://127.0.0.1:8000/`.
+
+- `/` serves the Tribunal frontend.
+- `/styles.css` and `/app.js` serve only the frontend assets.
+- `/docs` serves interactive API documentation.
+- Private course assets under `assets/private/` and `assets/source/`
+  are never exposed through HTTP static routes.
+
+## User Flow
+
+1. Review the loaded charge sheet; edit fields if needed and use
+   Reset to original to restore the loaded record.
+2. Choose **Convene the Tribunal**. The actual edited charge sheet is
+   submitted to `POST /api/runs`; the synchronous response returns
+   the completed mock run.
+3. Review four independent advocate cards grouped by defense and
+   prosecution. Fact-ID buttons reveal the corresponding fact from
+   the submitted run snapshot.
+4. Review three equally prominent, independent judge panels. Verdicts
+   are never aggregated, counted, ranked or merged.
+5. Read the human-judgment section; any reflection note is browser-only
+   and not persisted.
+6. Open **Run history** to reload earlier runs with their original
+   charge-sheet snapshots, outputs and failure states.
 
 ## API Endpoints
 
+- `GET /` — Tribunal frontend
+- `GET /styles.css` — frontend stylesheet
+- `GET /app.js` — frontend script
 - `GET /health`
 - `GET /api/cases`
 - `GET /api/cases/{case_id}`
@@ -84,7 +128,8 @@ fails, successful judge outputs remain visible and the run is marked
 
 Tests use independently authored synthetic assets and temporary
 databases, so they run from a fresh public clone without private
-course assets or API credentials.
+course assets or API credentials. Task 004 verification passed 81
+tests, including the same suite without private assets present.
 
 ## Documentation
 
@@ -93,3 +138,6 @@ course assets or API credentials.
 - `docs/DESIGN.md`
 - `docs/AUDIT_TRAIL.md`
 - `docs/VERIFICATION.md`
+
+Manual browser verification steps and remaining limitations are
+recorded in `docs/VERIFICATION.md`.

@@ -1,8 +1,8 @@
 # The Tribunal — Project Specification
 
-Version: 1.0
+Version: 1.1
 Date: 2026-12-21
-Status: Initial specification
+Status: Source-corrected specification
 
 ## 1. Intent
 
@@ -19,11 +19,15 @@ into a single authoritative conclusion.
 The initial implementation supports the official course case:
 
 - Case ID: TRB-JS-001
-- Defendant: Jon Snow
+- Case asset pack version: 1.0
+- Source: HBO TV series Game of Thrones, up to and including
+  Season 8, Episode 6, “The Iron Throne”
+- Defendant: Jon Snow (Aegon Targaryen)
 - Deceased: Daenerys Targaryen
-- Question: Was Jon Snow justified in intentionally killing
-  Daenerys Targaryen, based on what he knew at the time
-  and what he could reasonably expect to happen next?
+- Act: Jon Snow intentionally killed Daenerys Targaryen.
+- Question: Evaluate whether the act was justified using
+  information reasonably available at the time.
+- The exact official wording is retained in the private case assets.
 
 The judgment is moral and political, not a judgment under
 modern criminal law.
@@ -40,17 +44,25 @@ case that the user can review before submission.
 
 The charge sheet shall contain:
 
-- Case ID
+- Case ID and version
+- Case title
 - Source
 - Defendant
 - Deceased
-- Description of the act
-- Question to be judged
-- Allowed verdicts
+- Description of the act (“What happened”)
+- Question to be judged, using the official wording
+- Allowed verdicts: JUSTIFIED or NOT JUSTIFIED
 - Type of judgment
-- Agreed factual record
-- Open questions
-- Evidence rules
+- Agreed factual record, with stable fact IDs for each
+  recorded fact
+- All six open questions: Urgency, Necessity, Authority,
+  Motive, Proportion and Responsibility
+- Note to judges
+- Evidence rules, including excluded evidence and the official
+  exercise-leader exception recorded as documentation only
+
+Stable fact IDs shall support evidence traceability without
+adding to or changing the official factual record.
 
 Invalid or incomplete charge sheets shall be rejected with
 clear validation messages.
@@ -63,23 +75,36 @@ charge sheet and their respective official role profiles.
 Defence:
 
 1. Jon Snow — The reluctant protector
+   (speaks for himself)
 2. Tyrion Lannister — The strategist who weighs outcomes
+   (speaks for Jon)
 
 Prosecution:
 
 3. Daenerys Targaryen — The betrayed queen
+   (speaks for herself)
 4. Grey Worm — The soldier who demands justice
+   (speaks for Daenerys)
+
+Each advocate profile shall preserve the official profile
+fields: task, background, values, key evidence to stress,
+how to argue, must admit, blind spots, tone and must not.
 
 Advocates shall execute independently without receiving
 the outputs of other advocates.
 
 Each advocate shall return:
 
-- Position: one sentence
-- Argument: exactly three evidence-backed points
-- Strongest opposing point and response
-- Doubt: one uncertainty that could affect the outcome
-- Closing statement: maximum 120 words
+- Position: one sentence that says whether the killing was
+  justified, and why
+- Argument: exactly three points, each backed by facts from
+  the charge sheet and referencing charge-sheet fact IDs
+- Strongest point against the advocate: state it fairly,
+  then answer it
+- Doubt: one unclear fact, or one “what if”, that could
+  change the outcome
+- Closing statement: 120 words or fewer; argue the advocate’s
+  side and leave the verdict to the judges
 
 ### FR-03: Judge Agents
 
@@ -87,12 +112,23 @@ Three independent judges shall evaluate the case.
 
 Judge A: Duty and Right
 - Based on principles derived from Kant.
+- Profile books: Groundwork of the Metaphysics of Morals,
+  The Metaphysics of Morals, Perpetual Peace.
 
 Judge B: Harm and Liberty
 - Based on principles derived from Mill.
+- Profile books: Utilitarianism, On Liberty, Considerations
+  on Representative Government.
 
 Judge C: Power and Responsibility
 - Based on principles derived from Arendt.
+- Profile books: The Human Condition, On Violence,
+  Eichmann in Jerusalem.
+
+Each judge profile shall preserve the official main focus,
+the three books and their takeaways, the questions this
+judge must ask, what matters most, limits and ruling
+instructions.
 
 Each judge shall receive:
 
@@ -104,15 +140,19 @@ Each judge shall receive:
 No judge shall receive another judge's ruling.
 
 Judges shall apply the supplied philosophical principles
-without impersonating the philosophers.
+without impersonating the philosophers. They do not pretend
+to be Kant, Mill, or Arendt, and they make no claim to know
+what these thinkers would have decided.
 
 Each judge shall return:
 
-- Verdict: JUSTIFIED or NOT JUSTIFIED
-- Main principle
-- At least two fact-based reasons
-- Strongest objection and response
-- Doubt: an assumption that could reverse the verdict
+- Verdict: JUSTIFIED or NOT JUSTIFIED, and nothing else
+- Main principle: name the principle from the judge’s profile
+  that matters most to the decision
+- Reasons: at least two, each based on facts
+- Strongest objection: state it, then answer it
+- Doubt: name the assumption that would most likely flip the
+  verdict if it were wrong
 
 ### FR-04: Workflow
 
@@ -143,10 +183,28 @@ The final judgment remains with the human user.
 ### FR-06: Evidence Grounding
 
 Agents shall use only the agreed factual record and events
-from the permitted HBO television series.
+from the permitted HBO television series, up to and including
+Season 8, Episode 6, “The Iron Throne”.
 
 Predictions and counterfactual alternatives shall be clearly
 distinguished from established facts.
+
+Agents shall:
+
+- Judge Jon’s decision by what he could reasonably know at
+  the time, ignoring what viewers learned later and anything
+  that happened afterwards.
+- Keep what people actually did apart from guesses about what
+  they would do. If making a prediction, say so and list the
+  facts behind it.
+- Treat each suggested alternative as a “what if”, testing
+  whether it could work, whether there was time, who
+  controlled Drogon and the armies, and what failure would
+  cost.
+- Weigh Daenerys’s good deeds and her later wrongs together;
+  neither cancels the other.
+- Treat an advocate’s claim as evidence only when the agreed
+  facts or the TV series support it.
 
 The system shall exclude:
 
@@ -158,6 +216,15 @@ The system shall exclude:
 
 Evidence references should be traceable to the charge sheet
 or explicitly identified permitted television events.
+Advocate arguments shall reference charge-sheet facts using
+stable fact IDs. Validating that a fact ID exists establishes
+structural reference only, not semantic grounding.
+
+The official case asset pack states that the exercise leader
+may allow any excluded source by saying so clearly. That
+exception shall be preserved as documentation only; the
+application shall not implement an override mechanism for
+excluded evidence.
 
 ### FR-07: Failure Handling
 
@@ -226,11 +293,15 @@ a deployed web application URL.
 
 - Backend: Python and FastAPI
 - Frontend: HTML, CSS and JavaScript
-- Validation: Pydantic
+- Validation: Pydantic v2
 - LLM provider: OpenRouter
 - Orchestration: Python asyncio
 - Persistence: SQLite
 - Testing: Pytest
+
+Pydantic v2 models shall be the single source of truth for
+structured asset and agent-output validation. Duplicate
+handwritten JSON schemas shall not be maintained.
 
 The runtime model shall be configurable.
 
@@ -284,3 +355,7 @@ The context file shall be maintained throughout development.
 - Tribunal: Jon Snow Case Asset Pack,
   TRB-JS-001, Version 1.0.
 - Course project submission requirements.
+
+Original and derived course materials shall remain excluded
+from the public repository until redistribution permission
+is confirmed.

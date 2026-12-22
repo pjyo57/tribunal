@@ -609,3 +609,204 @@ Approve Task 004 as the verified mock-mode application
 baseline. Proceed to live LLM integration.
 
 Mock outputs do not establish genuine reasoning quality.
+
+## Turn 005 — Live LLM Integration
+
+Date: 2026-12-22
+
+### Intent
+
+Implement the approved Task 005: live OpenRouter LLM
+integration using the existing provider abstraction and HTTPX,
+with mock mode remaining the default, configuration loading
+from environment variables and the ignored `.env` file,
+structured JSON request/response handling, bounded retries,
+concurrency limits, observability, explicit failure handling,
+frontend updates and regression tests. No real API calls,
+credential access or Git commit/push.
+
+### Pre-run Git Reference
+
+`f5f66fe` — Specify live OpenRouter integration and provider
+reliability requirements.
+
+### Context Read
+
+- `AGENTS.md`
+- `SPECIFICATION.md`
+- `docs/DESIGN.md`
+- `docs/VERIFICATION.md`
+- `docs/AUDIT_TRAIL.md`
+- `docs/agent_tasks/005_live_llm_integration.md`
+- `app/llm_client.py`, `app/orchestrator.py`, `app/main.py`,
+  `app/schemas.py`, `frontend/app.js` and the existing tests.
+
+### Decisions and Assumptions
+
+- Pydantic v2 models in `app/schemas.py` remain the single
+  source of truth; a new `LLMObservation` model records
+  per-agent observability and `RunRecord` gained an optional
+  `observability` mapping keyed by agent ID. Legacy records
+  without `observability` remain loadable.
+- Configuration is loaded from environment variables and the
+  ignored `.env` file; explicit environment variables take
+  precedence. Supported modes are `mock` (default) and
+  `openrouter`. OpenRouter mode requires `OPENROUTER_API_KEY`
+  and `OPENROUTER_MODEL`; there is no silent fallback from live
+  mode to mock mode.
+- Reliability settings: `TRIBUNAL_LLM_TIMEOUT=30`,
+  `TRIBUNAL_LLM_MAX_RETRIES=2`,
+  `TRIBUNAL_LLM_MAX_CONCURRENCY=1`,
+  `TRIBUNAL_LLM_BACKOFF_BASE_DELAY=0.5`,
+  `TRIBUNAL_LLM_BACKOFF_MULTIPLIER=2.0`,
+  `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=300`.
+- The OpenRouter client sends one chat completion request per
+  LLM request with an `Authorization: Bearer` header, the
+  configured model, the existing prompt messages and
+  `response_format: {"type": "json_object"}`. Completion text
+  must parse as a single JSON object (fences/prose tolerated);
+  malformed, empty or truncated output is an explicit failure.
+- Retries cover HTTP 408, 429, 500, 502, 503, 504, network
+  failures and timeouts; authentication failures (HTTP 401
+  and 403) and invalid configuration are never retried.
+  Retry-After is respected; backoff uses exponential growth
+  with jitter; delays are bounded by the total execution time
+  budget.
+- Concurrency is limited to `TRIBUNAL_LLM_MAX_CONCURRENCY`
+  (default one live request at a time) via an asyncio
+  semaphore.
+- The orchestrator accepts `mock` and `live` execution modes
+  (any other mode is rejected with
+  `UnsupportedExecutionModeError`), preserves the four
+  advocate/two-stage judge workflow, the validation barrier,
+  the immutable charge-sheet snapshot, agent independence and
+  the absence of verdict aggregation.
+- Failed live requests are recorded as agent failures with
+  sanitized errors; no mock substitution occurs.
+
+### Actions
+
+Created:
+
+- `app/config.py` — environment/.env loading with precedence,
+  mode resolution, reliability settings and configuration
+  validation.
+- Live OpenRouter client implementation in
+  `app/llm_client.py` (`OpenRouterLLMClient`) with retries,
+  Retry-After handling, concurrency limiting, structured JSON
+  request/response handling and per-agent observation
+  recording; `MockLLMClient` now also records observations.
+- `LLMObservation` schema and `RunRecord.observability`.
+- Orchestrator observability attachment and support for
+  `live` execution mode.
+- `app/main.py` configuration-based client construction.
+- `.env.example` updated with the new variables.
+- Frontend: live-mode note in the mode banner, run summary
+  display of configured and returned model, removal of
+  redundant open-question identifiers.
+- Tests: `tests/test_config.py`,
+  `tests/test_openrouter_client.py`,
+  `tests/test_live_orchestrator.py`,
+  `tests/test_openrouter_api.py`; existing tests updated for
+  the new `RunRecord` key set and the supported live mode.
+
+Updated documentation:
+
+- `README.md`
+- `AGENTS.md`
+- `docs/DESIGN.md`
+- `docs/VERIFICATION.md`
+- `docs/AUDIT_TRAIL.md`
+
+### Verification
+
+- `.venv/bin/pytest -q`: 113 passed, 2 warnings in 5.11s.
+- Same suite without private assets: 113 passed, 2 warnings in
+  4.84s.
+- `.venv/bin/python -m compileall -q app tests`: success.
+- `node --check frontend/app.js`: success.
+- `git diff --check`: success.
+- No real API calls, no credential reads, no private course
+  asset transmission, no Git commit or push.
+
+### Remaining Limitations
+
+- Genuine live model execution with real OpenRouter
+  credentials remains unverified; it must be performed by an
+  independent human.
+- Simulated provider responses are not genuine AI judgments.
+- Prompt injection and semantic factual grounding of live
+  model outputs are not verified; the trusted/untrusted prompt
+  hierarchy and hindsight boundaries are unchanged.
+- Missing provider metrics remain unknown, not fabricated as
+  zero.
+- Live mode will transmit the submitted charge-sheet snapshot
+  and the agent context to the configured OpenRouter
+  endpoint when a real request is made. This task made no real
+  requests; no private course asset content was transmitted
+  externally.
+- The ignored `.env` file is loaded by the application as
+  required; its contents were never read or displayed during
+  implementation.
+- Manual browser verification of the Task 005 frontend
+  changes remains outstanding.
+
+### Outcome
+
+Task 005 live-mode implementation and simulated verification
+complete. Working-tree changes await human review. No commit or
+push was made.
+
+### Task 005 — Independent human verification and review
+
+Date: 2026-12-22
+
+Coding model: opencode/flint-v1.1-free
+
+The previous DeepSeek coding model exceeded its free usage
+allowance. Flint passed a minimal connectivity test and
+completed the committed Task 005 specification.
+
+Independent verification:
+- 113 automated tests passed in 6.57 seconds.
+- Two non-blocking dependency deprecation warnings.
+- Python compilation passed.
+- JavaScript syntax validation passed.
+- Asset validation passed, including 211 source-fidelity checks.
+- Git whitespace validation passed.
+- No private course assets are tracked.
+- The environment example contains no API credentials.
+
+Browser verification:
+- Run ID: 64b14a01-46e1-41ac-8239-c3e8c6d43e19.
+- Execution mode: mock.
+- Four advocates and three judges completed successfully.
+- Configured model and unknown returned model displayed.
+- Redundant open-question identifiers removed.
+- Independent verdicts and human judgment preserved.
+- Evidence-reference interaction and history navigation
+  were not independently reconfirmed during this pass.
+
+Independent code review identified:
+1. Provider URL validation permits arbitrary HTTP(S) hosts.
+2. Execution time budget is not a hard end-to-end deadline.
+3. Shared agent-keyed observations may mix concurrent runs.
+4. Unexpected HTTP statuses and truncated completions
+   require stronger validation.
+5. Missing actual-model metadata must remain unknown.
+6. Configured asset directory is not consistently applied.
+7. Configuration parsing requires stronger numeric validation.
+8. Public deployment requires bounded resource consumption
+   and protection against unrestricted provider usage.
+
+Decision:
+Preserve this tested initial integration as an intermediate
+development baseline. Correct the review findings in a
+separately specified and verified hardening task before
+public live deployment.
+
+Genuine provider execution remains unverified because
+three free OpenRouter models returned HTTP 429.
+No genuine Tribunal deliberation has been claimed.
+Private asset redistribution and external-processing
+permission remain unresolved.

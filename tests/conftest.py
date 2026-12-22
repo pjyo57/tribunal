@@ -237,6 +237,11 @@ class RecordingLLMClient(LLMClient):
         return [call for call in self.calls if call["agent_id"] == agent_id]
 
 
+@pytest.fixture(autouse=True)
+def _default_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRIBUNAL_LLM_MODE", "mock")
+
+
 @pytest.fixture
 def synthetic_asset_dir(tmp_path: Path) -> Path:
     root = tmp_path / "synthetic_assets"

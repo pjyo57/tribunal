@@ -391,8 +391,9 @@
       dom.modeNote.textContent =
         "Mock mode is active. The seven agents return deterministic test fixtures, not genuine AI judgments. Every result is labeled accordingly.";
     } else {
-      dom.modeNote.hidden = true;
-      dom.modeNote.textContent = "";
+      dom.modeNote.hidden = false;
+      dom.modeNote.textContent =
+        "Live OpenRouter mode is active. Outputs come from the configured model; failed requests are shown as failures, never replaced by mock fixtures.";
     }
   }
 
@@ -428,7 +429,7 @@
     if (!hasCase) {
       dom.conveneHint.textContent = "Preparing the case record…";
     } else if (state.busy) {
-      dom.conveneHint.textContent = "Running the mock seven-agent workflow…";
+      dom.conveneHint.textContent = "Running the seven-agent workflow…";
     } else if (state.executionMode === "mock") {
       dom.conveneHint.textContent =
         "Mock mode runs all seven agents with deterministic fixtures.";
@@ -629,10 +630,6 @@
             el("span", {
               className: "question-label",
               text: safeText(question.label),
-            }),
-            el("span", {
-              className: "question-id",
-              text: safeText(question.question_id),
             })
           ),
           el("p", {
@@ -856,16 +853,7 @@
       : [];
     questions.forEach((question, index) => {
       const row = el("div", { className: "question-edit-row" });
-      const meta = el(
-        "div",
-        { className: "question-edit-meta" },
-        el("span", {
-          className: "question-id",
-          text: safeText(question.question_id),
-        })
-      );
       row.append(
-        meta,
         makeField("Question label", question.label, (value) => {
           charge.open_questions[index].label = value;
         }),
@@ -970,7 +958,7 @@
     dom.loadingModeNote.textContent =
       state.executionMode === "mock"
         ? "Mock mode is active: outputs will be deterministic test fixtures, not genuine AI judgments."
-        : "The run executes synchronously; the completed record will appear below.";
+        : "Live OpenRouter mode is active: outputs come from the configured model; failed requests are shown as failures.";
     dom.runLoading.hidden = false;
     scrollToElement(dom.runLoading);
 
@@ -1101,6 +1089,27 @@
     }
   }
 
+  function configuredModelText(run) {
+    if (!run || !run.model_configuration) {
+      return "Not configured";
+    }
+    const model = run.model_configuration.model;
+    return typeof model === "string" && model ? safeText(model) : "Not configured";
+  }
+
+  function returnedModelText(run) {
+    if (!run || !run.observability || typeof run.observability !== "object") {
+      return "Unknown";
+    }
+    for (const agentId of Object.keys(run.observability)) {
+      const observation = run.observability[agentId];
+      if (observation && observation.actual_model) {
+        return safeText(observation.actual_model);
+      }
+    }
+    return "Unknown";
+  }
+
   function renderRunSummary(run) {
     clearNode(dom.runSummary);
     const info = statusInfo(run.status);
@@ -1139,6 +1148,14 @@
       metaItem(
         "Completed",
         run.completed_at ? formatTimestamp(run.completed_at) : "Not completed"
+      ),
+      metaItem(
+        "Configured model",
+        configuredModelText(run)
+      ),
+      metaItem(
+        "Returned model",
+        returnedModelText(run)
       )
     );
     dom.runSummary.append(metaGrid);

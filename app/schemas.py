@@ -271,6 +271,20 @@ class JudgeOutput(StrictModel):
     doubt: NonEmptyStr
 
 
+class LLMObservation(StrictModel):
+    agent_id: NonEmptyStr
+    requested_model: str | None = None
+    actual_model: str | None = None
+    execution_mode: str
+    attempts: int = 1
+    latency_seconds: float | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    cost: float | None = None
+    failure_category: str | None = None
+
+
 AgentStatusValue = Literal["pending", "running", "succeeded", "failed"]
 
 
@@ -320,6 +334,7 @@ class RunRecord(StrictModel):
     charge_sheet: ChargeSheet
     advocates: Annotated[list[AgentExecutionStatus], Field(min_length=4, max_length=4)]
     judges: Annotated[list[AgentExecutionStatus], Field(min_length=3, max_length=3)]
+    observability: dict[str, LLMObservation] | None = None
 
     @model_validator(mode="after")
     def validate_run_agents(self) -> "RunRecord":

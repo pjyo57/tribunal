@@ -526,3 +526,143 @@ Open `http://127.0.0.1:8000/`.
   app remains mock-only and does not expose an execution-mode switch.
 - Live OpenRouter integration, deployment, Git commit and push remain
   outside Task 004 scope.
+
+## Task 005 — Live LLM Integration
+
+Date: 2026-12-22
+
+### Commands and Actual Results
+
+1. Full automated suite:
+
+   Command:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   113 passed, 2 warnings in 5.11s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry import
+   and Starlette TestClient/httpx compatibility).
+
+2. Same suite with private course assets temporarily moved aside:
+
+   ```bash
+   mv assets/private /tmp/opencode/private_backup_task005
+   .venv/bin/pytest -q
+   mv /tmp/opencode/private_backup_task005 assets/private
+   ```
+
+   Actual result:
+
+   ```text
+   113 passed, 2 warnings in 4.84s
+   ```
+
+   Tests use independently authored synthetic assets and
+   temporary databases; private course assets are not required.
+
+3. Python compilation check:
+
+   Command:
+
+   ```bash
+   .venv/bin/python -m compileall -q app tests
+   ```
+
+   Actual result: command exited successfully with no output.
+
+4. JavaScript syntax validation:
+
+   Command:
+
+   ```bash
+   node --check frontend/app.js
+   ```
+
+   Actual result: command exited successfully with no output.
+
+5. Git whitespace check:
+
+   Command:
+
+   ```bash
+   git diff --check
+   ```
+
+   Actual result: command exited successfully with no output.
+
+### Automated Coverage Added in Task 005
+
+Tests were added for:
+
+- OpenRouter request structure (chat completions endpoint,
+  `Authorization: Bearer <key>` header, configured model,
+  existing prompt messages and `response_format:
+  {"type": "json_object"}`).
+- Successful seven-agent OpenRouter execution with synthetic
+  credentials and simulated HTTP responses.
+- Configuration precedence (environment variables over the
+  ignored `.env` file) and missing configuration errors.
+- JSON parsing, malformed/empty/truncated completion handling.
+- Schema validation of live outputs through the existing Pydantic
+  validators, unknown fact IDs and explicit validation failures.
+- Rate-limit retry (HTTP 429 with `Retry-After`), retry
+  exhaustion, authentication failure without retry, network
+  failure retry and total execution time budget enforcement.
+- Usage and cost capture where reported, and unknown (not
+  zero) metrics when omitted.
+- Concurrency limit (default one live request at a time).
+- Credential redaction in run records.
+- Advocate failure preventing judge execution.
+- Partial judge failures preserving successful judge outputs.
+- Live-mode API behavior through `create_app` and `/health`.
+- Mock-mode record compatibility (legacy records without
+  `observability` remain loadable).
+
+All pre-existing mock-mode tests continue to pass.
+
+### Manual Frontend Re-verification Notes
+
+Task 005 frontend changes are limited to:
+
+- A live-mode note in the mode banner.
+- Run summary display of the configured model and the returned
+  model (from run observability).
+- Removal of the redundant open-question identifiers in the
+  charge-sheet display and the editor.
+
+These frontend changes were not browser-verified; the manual
+checklist in the Task 004 section still applies.
+
+### Limitations and Distinctions
+
+- All Task 005 provider testing used HTTPX `MockTransport`
+  with synthetic credentials and simulated responses. No real
+  OpenRouter API calls were made and no API key was used.
+- Genuine live model execution remains unverified and must be
+  performed by an independent human with real credentials.
+- Simulated provider responses are not genuine AI judgments;
+  agent outputs produced by live models still require
+  structural validation and semantic review.
+- Prompt injection and semantic factual grounding of live
+  model outputs are not verified; the trusted/untrusted prompt
+  hierarchy and hindsight boundaries are unchanged.
+- Live mode will transmit the submitted charge-sheet snapshot
+  and the agent context (own profile and validated advocate
+  arguments) to the configured OpenRouter endpoint when a real
+  request is made. This task made no real requests; no private
+  course asset content was transmitted externally.
+- The ignored `.env` file is loaded by the application as
+  required by the specification; its contents were never read
+  or displayed during implementation.
+- Missing provider metrics remain unknown, not fabricated as
+  zero.
+- Live OpenRouter execution, deployment and Git commit/push
+  remain outside Task 005 scope.

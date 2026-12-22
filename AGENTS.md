@@ -109,21 +109,41 @@ Completed:
   charge-sheet submission, four advocates, three
   independent judges, run retrieval/history, `/docs` and
   private-asset 404 checks.
+- Task 005 live OpenRouter integration implemented with
+  simulated HTTP responses only (HTTPX MockTransport);
+  no real API calls were made.
+- Task 005 automated tests executed: 113 passed,
+  including simulated live-mode client, retry, observability
+  and failure-propagation tests.
+- Task 005 configuration loading from environment variables
+  and the ignored `.env` file, with explicit environment
+  variables taking precedence.
+- Task 005 live mode supports configurable timeout, bounded
+  retries (default two), exponential backoff with jitter,
+  Retry-After handling, concurrency limit (default one live
+  request at a time) and a total execution time budget.
+- Task 005 run records include per-agent observability
+  (requested model, actual returned model, execution mode,
+  attempts, latency, token usage where reported, cost where
+  reported, sanitized failure category).
 
 Pending:
 
-- Human review of Task 004 working-tree changes and
+- Human review of Task 005 working-tree changes and
   approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
   this environment; checklist is in `docs/VERIFICATION.md`).
-- Runtime live LLM configuration and OpenRouter integration.
+- Genuine live model execution with real OpenRouter
+  credentials; remains unverified.
 - Deployment.
 
 ## Current Development Goal
 
-Review and verify the mock-mode Task 004 frontend and backend
-hardening before introducing live model calls or deployment.
+Review and verify the Task 005 live-mode implementation and
+mock-mode frontend and backend hardening before deployment.
+Genuine live model execution remains pending independent human
+verification.
 
 ## Task 003 — Backend Implementation
 
@@ -147,10 +167,11 @@ mock-mode labeling, independent advocate/judge displays,
 run-snapshot fact traceability, run history, human judgment
 reflection and explicit failure states.
 
-Mock mode is the only supported execution mode. Live LLM
-integration, deployment, Git commit and push remain outside
+Task 004 was mock-mode only; Task 005 added live OpenRouter
+mode using simulated HTTP responses. Genuine live model
+execution, deployment, Git commit and push remain outside
 the current task scope. Browser automation was unavailable;
 no browser visual verification is claimed. Tests use
-independent synthetic assets and mocked model responses.
-Manual browser verification steps and remaining limitations
-are documented in `docs/VERIFICATION.md`.
+independent synthetic assets and mocked or simulated model
+responses. Manual browser verification steps and remaining
+limitations are documented in `docs/VERIFICATION.md`.

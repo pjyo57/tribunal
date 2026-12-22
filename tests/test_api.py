@@ -312,14 +312,14 @@ def test_unsupported_modes_are_rejected_not_replaced_with_mock(
             db_path=tmp_path / "unsupported_mode.db",
         )
 
-    class _LiveClient(MockLLMClient):
-        execution_mode = "live"
-        model_configuration = {"provider": "fake", "mode": "live", "model": "x"}
+    class _UnsupportedModeClient(MockLLMClient):
+        execution_mode = "unspecified"
+        model_configuration = {"provider": "fake", "mode": "unspecified", "model": "x"}
 
     monkeypatch.setenv("TRIBUNAL_LLM_MODE", "mock")
     with pytest.raises(UnsupportedExecutionModeError):
         create_app(
             asset_dir=synthetic_asset_dir,
             db_path=tmp_path / "unsupported_client.db",
-            llm_client=_LiveClient(),
+            llm_client=_UnsupportedModeClient(),
         )

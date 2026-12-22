@@ -85,6 +85,7 @@ def test_successful_seven_agent_execution_with_recording_client(
         "charge_sheet",
         "advocates",
         "judges",
+        "observability",
     }
 
     assert len(client.calls) == 7
@@ -324,6 +325,31 @@ def test_credentials_in_errors_are_sanitized_before_persistence(
     assert "sk-testsecret123456789042" not in stored_serialized
 
 
+def test_failed_validation_output_records_invalid_output_observation(
+    case_assets: CaseAssets,
+    storage: SQLiteStorage,
+) -> None:
+    invalid_id = case_assets.advocates[2].agent_id
+    invalid_payload = json.dumps(
+        {
+            "position": "One sentence.",
+            "argument": [],
+            "strongest_point_against": {"point": "p", "response": "r"},
+            "doubt": "d",
+            "closing": "c",
+        }
+    )
+    client = MockLLMClient(malformed_outputs={invalid_id: invalid_payload})
+    orchestrator = TribunalOrchestrator(client, storage)
+    record = _run(orchestrator.run(case_assets.charge_sheet, case_assets))
+
+    assert record.status == "failed"
+    observation = record.observability.get(invalid_id) if record.observability else None
+    assert observation is not None
+    assert observation.failure_category == "invalid_output"
+    assert observation.attempts == 1
+
+
 def test_list_runs_returns_persisted_records(
     case_assets: CaseAssets,
     storage: SQLiteStorage,
@@ -347,8 +373,8 @@ class _CustomMockClient(MockLLMClient):
 
 
 class _UnsupportedModeClient(MockLLMClient):
-    execution_mode = "live"
-    model_configuration = {"provider": "fake", "mode": "live", "model": "x"}
+    execution_mode = "unspecified"
+    model_configuration = {"provider": "fake", "mode": "unspecified", "model": "x"}
 
 
 def test_orchestrator_derives_execution_metadata_from_client(
@@ -376,3 +402,19 @@ def test_orchestrator_rejects_unsupported_execution_mode_without_running(
     with pytest.raises(UnsupportedExecutionModeError):
         TribunalOrchestrator(client, storage)
     assert storage.list_runs() == []
+
+
+def test_legacy_record_without_observability_remains_loadable(
+    case_assets: CaseAssets,
+    storage: SQLiteStorage,
+) -> None:
+    import json as _json
+
+    client = RecordingLLMClient()
+    orchestrator = TribunalOrchestrator(client, storage)
+    record = _run(orchestrator.run(case_assets.charge_sheet, case_assets))
+    dumped = record.model_dump(mode="json")
+    dumped.pop("observability", None)
+    legacy = RunRecord.model_validate(_json.loads(_json.dumps(dumped)))
+    assert legacy.observability is None
+    assert legacy.status == "completed"

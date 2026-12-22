@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -15,7 +15,8 @@ from app.asset_loader import (
     CaseNotFoundError,
     InvalidCaseIdError,
 )
-from app.llm_client import LLMClient, LLMClientError, MockLLMClient
+from app.config import ConfigError, load_config
+from app.llm_client import LLMClient, LLMClientError
 from app.orchestrator import TribunalOrchestrator
 from app.schemas import CaseSummary, ChargeSheet, RunCreateRequest, RunRecord
 from app.storage import SQLiteStorage, sanitize_error
@@ -29,17 +30,24 @@ def create_app(
     db_path: Path | str | None = None,
     llm_client: LLMClient | None = None,
     asset_loader: AssetLoader | None = None,
+    config: Any | None = None,
 ) -> FastAPI:
-    mode = os.getenv("TRIBUNAL_LLM_MODE", "mock").strip().lower()
-    if mode != "mock":
-        raise LLMClientError(
-            f"Unsupported TRIBUNAL_LLM_MODE {mode!r}; only mock mode is currently supported"
-        )
+    if config is None:
+        try:
+            config = load_config()
+        except ConfigError as exc:
+            raise LLMClientError(str(exc)) from exc
+    mode = config.llm_mode
     if db_path is None:
-        db_path = os.getenv("TRIBUNAL_DB_PATH") or (ROOT_DIR / "data" / "tribunal.db")
+        db_path = str(config.db_path)
     loader = asset_loader or AssetLoader(asset_dir)
     storage = SQLiteStorage(db_path)
-    resolved_client = llm_client or MockLLMClient()
+    if llm_client is None:
+        from app.llm_client import build_llm_client
+
+        resolved_client = build_llm_client(mode=mode)
+    else:
+        resolved_client = llm_client
     orchestrator = TribunalOrchestrator(
         llm_client=resolved_client,
         storage=storage,
@@ -50,9 +58,9 @@ def create_app(
         version="0.2.0",
         description=(
             "Backend for independent multi-perspective moral and political "
-            "judgment. Mock mode is currently the only supported mode; "
-            "verdicts are never aggregated or replaced by an automated final "
-            "judgment."
+            "judgment. Supported execution modes are mock and live "
+            "(OpenRouter); verdicts are never aggregated or replaced by an "
+            "automated final judgment."
         ),
     )
     app.state.asset_loader = loader

@@ -49,9 +49,45 @@ frontend served by FastAPI:
   interactive fact traceability from the run snapshot, human
   reflection (not persisted), run history and explicit failure states.
 
-Live OpenRouter calls, deployment and Git commit/push remain outside the
-current task scope. Mock outputs are deterministic test fixtures, not
-genuine AI judgments.
+Task 005 added live OpenRouter LLM integration using simulated HTTP
+responses only (HTTPX `MockTransport`); no real API calls were made
+and no API credentials were accessed.
+
+Live OpenRouter calls, deployment and Git commit/push remain outside
+the current task scope. Live outputs are genuine model outputs only
+when a real OpenRouter run is performed by a human; otherwise failed
+live requests are shown as failures and never replaced by mock
+results.
+
+## Live OpenRouter Mode (Simulated Only)
+
+Mock mode is the default and requires no API credentials. To run the
+workflow against OpenRouter, set `TRIBUNAL_LLM_MODE=openrouter` and
+provide `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. Explicit
+environment variables take precedence over the ignored local `.env`
+file. Live mode requires both values and never falls back to mock.
+
+Reliability settings (all optional):
+
+- `TRIBUNAL_LLM_TIMEOUT=30`
+- `TRIBUNAL_LLM_MAX_RETRIES=2`
+- `TRIBUNAL_LLM_MAX_CONCURRENCY=1`
+- `TRIBUNAL_LLM_BACKOFF_BASE_DELAY=0.5`
+- `TRIBUNAL_LLM_BACKOFF_MULTIPLIER=2.0`
+- `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=300`
+
+Retries cover rate limits (HTTP 429), transient server errors
+(HTTP 408, 500, 502, 503, 504), network failures and timeouts,
+respecting `Retry-After` within the total execution time budget.
+Authentication failures (HTTP 401/403) and invalid configuration are
+never retried. Each run record includes per-agent observability:
+requested model, actual returned model, execution mode, request
+attempts, latency, token usage where reported, cost where reported,
+and a sanitized failure category where a request failed.
+
+No real API calls were made during Task 005; automated tests use
+HTTPX `MockTransport` with synthetic credentials and simulated
+responses.
 
 ## Local Application Setup
 
@@ -130,6 +166,8 @@ Tests use independently authored synthetic assets and temporary
 databases, so they run from a fresh public clone without private
 course assets or API credentials. Task 004 verification passed 81
 tests, including the same suite without private assets present.
+Task 005 added simulated live OpenRouter tests (HTTPX
+`MockTransport`) and the full suite passes with 113 tests.
 
 ## Documentation
 

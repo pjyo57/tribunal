@@ -10,7 +10,6 @@ from app.llm_client import (
     LLMClient,
     LLMClientError,
     LLMRequest,
-    MockLLMClient,
     UnsupportedExecutionModeError,
 )
 from app.prompts import build_advocate_messages, build_judge_messages
@@ -21,6 +20,7 @@ from app.schemas import (
     ChargeSheet,
     JudgeOutput,
     JudgeProfile,
+    LLMObservation,
     RunRecord,
 )
 from app.storage import SQLiteStorage, sanitize_error
@@ -60,10 +60,10 @@ class TribunalOrchestrator:
         self.llm_client = llm_client
         self.storage = storage
         execution_mode = getattr(llm_client, "execution_mode", None)
-        if execution_mode != "mock":
+        if execution_mode not in ("mock", "live"):
             raise UnsupportedExecutionModeError(
                 f"Unsupported execution mode {execution_mode!r}; "
-                "only 'mock' is currently supported"
+                "supported modes: mock, live"
             )
         configuration = getattr(llm_client, "model_configuration", None)
         if not isinstance(configuration, dict) or not configuration:
@@ -148,6 +148,7 @@ class TribunalOrchestrator:
         record = record.model_copy(
             update={"advocates": self._merge_statuses(record.advocates, advocate_results)}
         )
+        record = self._attach_observability(record)
         self.storage.save_run(record)
 
         if any(agent.status == "failed" for agent in record.advocates):
@@ -194,6 +195,7 @@ class TribunalOrchestrator:
         record = record.model_copy(
             update={"judges": self._merge_statuses(record.judges, judge_results)}
         )
+        record = self._attach_observability(record)
         final_status = (
             "completed"
             if all(agent.status == "succeeded" for agent in record.judges)
@@ -204,6 +206,37 @@ class TribunalOrchestrator:
         )
         self.storage.save_run(record)
         return record
+
+    def _observation_for(self, agent_id: str) -> LLMObservation:
+        getter = getattr(self.llm_client, "get_observation", None)
+        observation = getter(agent_id) if callable(getter) else None
+        if observation is None:
+            observation = LLMObservation(
+                agent_id=agent_id,
+                execution_mode=self.execution_mode,
+            )
+        return observation
+
+    def _attach_observability(self, record: RunRecord) -> RunRecord:
+        observability: dict[str, LLMObservation] = {}
+        for agent in list(record.advocates) + list(record.judges):
+            observation = self._observation_for(agent.agent_id)
+            if agent.status == "pending":
+                observation = observation.model_copy(
+                    update={"attempts": 0, "failure_category": None}
+                )
+            elif agent.status == "failed":
+                if observation.failure_category is None:
+                    category = (
+                        "invalid_output"
+                        if "validation failed" in (agent.error or "")
+                        else "execution_error"
+                    )
+                    observation = observation.model_copy(
+                        update={"failure_category": category}
+                    )
+            observability[agent.agent_id] = observation
+        return record.model_copy(update={"observability": observability})
 
     async def _execute_advocate(
         self,
@@ -333,7 +366,11 @@ def build_orchestrator(
     storage: SQLiteStorage,
     llm_client: LLMClient | None = None,
 ) -> TribunalOrchestrator:
+    if llm_client is None:
+        from app.llm_client import build_llm_client
+
+        llm_client = build_llm_client()
     return TribunalOrchestrator(
-        llm_client=llm_client or MockLLMClient(),
+        llm_client=llm_client,
         storage=storage,
     )

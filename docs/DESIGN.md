@@ -119,7 +119,7 @@ based; pre-decision background and all role/instruction fields are
 preserved. The verification log records the observed effect on the
 private Grey Worm profile without printing the removed content.
 
-## LLM Abstraction and Mock Mode
+## LLM Abstraction, Mock Mode and Live OpenRouter
 
 `app/llm_client.py` defines an asynchronous provider-independent
 `LLMClient` interface. Clients report their own `execution_mode` and
@@ -132,13 +132,48 @@ constant.
   malformed outputs for tests, and labels textual mock fields with
   `[MOCK OUTPUT]`. Verdicts remain exact allowed values. Mock outputs
   are fixtures, not genuine AI judgments.
-- `OpenRouterLLMClient` reports `execution_mode: "live"` and is a
-  configuration placeholder; live API calls are not implemented.
-- The orchestrator rejects unsupported execution modes explicitly with
-  `UnsupportedExecutionModeError` before creating a run.
+- `OpenRouterLLMClient` reports `execution_mode: "live"`. It sends
+  one chat completion request per LLM request to
+  `{OPENROUTER_BASE_URL}/chat/completions` with an
+  `Authorization: Bearer <OPENROUTER_API_KEY>` header, the configured
+  model, the existing prompt messages, and `response_format:
+  {"type": "json_object"}` so the completion is requested as
+  structured JSON. The completion text must parse as a single JSON
+  object (markdown fences or prose around the object are tolerated);
+  malformed, empty or truncated output is an explicit failure.
+- Configuration is loaded from environment variables and the ignored
+  local `.env` file; explicit environment variables take precedence.
+  Supported modes are `mock` (the default) and `openrouter`. OpenRouter
+  mode requires `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`; there is
+  no silent fallback from live mode to mock mode.
+- Reliability settings (all optional, defaults shown):
+  `TRIBUNAL_LLM_TIMEOUT=30`, `TRIBUNAL_LLM_MAX_RETRIES=2`,
+  `TRIBUNAL_LLM_MAX_CONCURRENCY=1`,
+  `TRIBUNAL_LLM_BACKOFF_BASE_DELAY=0.5`,
+  `TRIBUNAL_LLM_BACKOFF_MULTIPLIER=2.0` and
+  `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=300`.
+- Transient failures (HTTP 408, 429, 500, 502, 503, 504, network
+  failures and timeouts) are retried up to the configured maximum.
+  Retry delays use exponential backoff with jitter, or the
+  provider `Retry-After` value when present, and are bounded by the
+  total execution time budget. Authentication failures (HTTP 401
+  and 403) and invalid configuration are never retried.
+- Concurrent live requests are limited to
+  `TRIBUNAL_LLM_MAX_CONCURRENCY` (default one live request at a
+  time).
+- Per-agent observability is captured in every run record under
+  `observability`, keyed by agent ID, with the requested model, the
+  actual returned model, execution mode, request attempts, latency,
+  prompt/completion/total token usage (unknown when the provider
+  omits usage), provider-reported cost (unknown when omitted) and a
+  sanitized failure category for failed requests. Missing metrics
+  remain unknown, not fabricated as zero. Legacy records without
+  `observability` remain loadable.
+- The orchestrator rejects unsupported execution modes explicitly
+  with `UnsupportedExecutionModeError` before creating a run.
 - Secret-like model configuration keys (API keys, authorization,
-  tokens, secrets) are redacted before orchestration/persistence metadata
-  is returned or stored.
+  tokens, secrets) are redacted before orchestration/persistence
+  metadata is returned or stored.
 
 ## Orchestration
 

@@ -227,6 +227,15 @@ button:disabled {
   min-height: 5.5rem;
 }
 
+.live-access-token {
+  width: min(100% - 2 * var(--space), var(--page-width));
+  margin: 1rem auto 0;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: #14171a;
+}
+
 .mode-note {
   width: min(100% - 2 * var(--space), var(--page-width));
   margin: 1rem auto 0;

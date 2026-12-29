@@ -810,3 +810,39 @@ three free OpenRouter models returned HTTP 429.
 No genuine Tribunal deliberation has been claimed.
 Private asset redistribution and external-processing
 permission remain unresolved.
+
+## Task 005B — Independent verification and review (2026-12-29)
+
+The interrupted implementation was recovered after restarting the laptop.
+
+Independent verification:
+- 145 automated tests passed, with 2 dependency deprecation warnings.
+- Python compilation and JavaScript syntax checks passed.
+- Git whitespace checks passed.
+- Asset validation passed, including 211 source-fidelity checks.
+- API credentials and private assets remain excluded from Git.
+
+Implemented improvements include endpoint restrictions, live access
+protection, rate limiting, provider response validation and observability.
+
+Independent review identified remaining issues:
+- Shared mutable run scope can interfere with overlapping runs.
+- Execution deadlines are per participant rather than per deliberation.
+- Character length is incorrectly compared with a token limit.
+- Request size protection relies on declared Content-Length.
+- Configured asset directory is not consistently applied.
+- Concurrent deliberations require an explicit resource limit.
+
+Decision: preserve the tested implementation as an intermediate baseline
+and resolve these findings in Task 005C.
+
+Updated course requirement received from the instructor:
+Version 1 uses one LLM for all seven participants.
+Version 2 uses seven distinct LLMs.
+Both versions must share the same repository and deployed application.
+All other case and workflow requirements remain unchanged.
+
+The course-provided OpenRouter credential has been configured locally.
+Its non-renewable spending limit is USD 5.
+Genuine provider execution has not yet been verified.
+

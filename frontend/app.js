@@ -9,6 +9,7 @@
     busy: false,
     caseLoading: false,
     executionMode: null,
+    liveAccessToken: null,
     activeRun: null,
     runFactMap: new Map(),
   };
@@ -34,6 +35,8 @@
   function cacheDom() {
     dom.modeBadge = document.getElementById("mode-badge");
     dom.modeNote = document.getElementById("mode-note");
+    dom.liveAccessTokenBox = document.getElementById("live-access-token");
+    dom.liveAccessTokenInput = document.getElementById("live-access-token-input");
     dom.caseSelect = document.getElementById("case-select");
     dom.historyButton = document.getElementById("history-button");
     dom.bannerRegion = document.getElementById("banner-region");
@@ -91,6 +94,11 @@
       });
     });
 
+    if (dom.liveAccessTokenInput) {
+      dom.liveAccessTokenInput.addEventListener("input", () => {
+        state.liveAccessToken = dom.liveAccessTokenInput.value || null;
+      });
+    }
     dom.conveneButton.addEventListener("click", handleConvene);
     dom.historyButton.addEventListener("click", openHistory);
     dom.historyCloseButton.addEventListener("click", closeHistory);
@@ -395,6 +403,15 @@
       dom.modeNote.textContent =
         "Live OpenRouter mode is active. Outputs come from the configured model; failed requests are shown as failures, never replaced by mock fixtures.";
     }
+    if (dom.liveAccessTokenBox) {
+      dom.liveAccessTokenBox.hidden = mode.toLowerCase() !== "live";
+    }
+  }
+
+  function liveAccessTokenHeader() {
+    if (state.executionMode !== "live") return {};
+    if (!state.liveAccessToken) return null;
+    return { "X-Tribunal-Live-Access": state.liveAccessToken };
   }
 
   function updateChargeMeta() {
@@ -952,6 +969,21 @@
 
   async function handleConvene() {
     if (state.busy || state.caseLoading || !state.currentCase) return;
+    if (state.executionMode === "live" && !state.liveAccessToken) {
+      showBanner("warning", "Live access token required", {
+        paragraphs: [
+          "Live mode requires an access token. Enter the token in the live access token field above, then try again.",
+        ],
+        actions: [
+          {
+            label: "Enter access token",
+            onClick: () => dom.liveAccessTokenInput && dom.liveAccessTokenInput.focus(),
+          },
+          { label: "Try again", onClick: handleConvene },
+        ],
+      });
+      return;
+    }
     clearBanner();
     setBusy(true);
     dom.resultsSection.hidden = true;
@@ -965,7 +997,10 @@
     try {
       const run = await fetchJson("/api/runs", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: Object.assign(
+          { "Content-Type": "application/json" },
+          liveAccessTokenHeader() || {}
+        ),
         body: JSON.stringify({ charge_sheet: state.currentCase }),
       });
       if (!run || typeof run !== "object") {

@@ -49,6 +49,15 @@ def test_css_and_javascript_static_routes(
         assert "innerHTML" not in script.text
 
 
+def test_frontend_has_live_access_token_input() -> None:
+    html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    script = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'id="live-access-token-input"' in html
+    assert "X-Tribunal-Live-Access" in script
+    assert "synthetic" not in html
+    assert "synthetic" not in script
+
+
 def test_frontend_is_generic_and_does_not_embed_case_data() -> None:
     html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
     script = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")

@@ -175,6 +175,87 @@ constant.
   tokens, secrets) are redacted before orchestration/persistence
   metadata is returned or stored.
 
+## Task 005B Live Integration Hardening
+
+Task 005B resolves the independent review findings for live
+integration without changing the architecture or the seven-agent
+workflow.
+
+### Provider endpoint security
+
+- `OPENROUTER_BASE_URL` must be the official endpoint
+  `https://openrouter.ai/api/v1`. Arbitrary hosts, insecure HTTP,
+  credentials in URLs, explicit ports, query strings and fragments are
+  rejected.
+- Validation runs on every construction path: `load_llm_settings`,
+  `OpenRouterConfig.__post_init__` and explicit constructor calls.
+- Provider redirects (HTTP 3xx) are never followed; they are
+  rejected as errors.
+- Credentials are never echoed in exceptions, logs or metadata.
+
+### Run-scoped observability
+
+- Every `LLMObservation` records the `run_id` of the run that
+  produced it, plus the agent ID.
+- The orchestrator binds the client run scope to the run ID before
+  executing agents. Pending agents never inherit another run's
+  observations.
+- Starting a new run scope clears stored observations, so concurrent
+  runs cannot overwrite each other's metadata and memory does not
+  accumulate observations across runs.
+- Legacy records without `observability` remain loadable.
+
+### Hard execution deadlines
+
+- Each live request is bounded by
+  `TRIBUNAL_LLM_TOTAL_TIME_BUDGET` (default 300 seconds) counted
+  from the request start.
+- The bound includes semaphore (concurrency) waiting, provider
+  requests and retry delays.
+- Individual HTTP calls are bounded by the remaining budget, so a
+  single request cannot exceed the total budget.
+- When a deadline expires, the affected agent is recorded as failed
+  with failure category `time_budget_exceeded`; agents whose
+  outputs already completed keep their outputs.
+
+### Provider response and usage validation
+
+- Only 2xx success statuses are accepted for a completion; every
+  other status is rejected (transient statuses are retried up to the
+  configured maximum, then fail).
+- Provider error payloads are rejected.
+- `finish_reason` must be `stop`; truncated or empty completions are
+  rejected.
+- Message content must be a non-empty string (or a list of text parts).
+- Usage metrics must be non-negative integers; negative, non-integer
+  or non-finite values are treated as unknown, not zero.
+- Missing actual model metadata stays unknown (null).
+- Output text length and reported completion token count are checked
+  against `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS` (default 8192).
+
+### Configuration correctness
+
+- Numeric settings reject NaN, infinity and invalid values; timeout
+  must be positive, retries must be non-negative, concurrency must
+  be at least 1 and the completion-token limit at least 1.
+- Invalid configuration values are never echoed in error messages.
+- One resolved configuration is used throughout.
+
+### Resource and live-access protection
+
+- `TRIBUNAL_LIVE_ACCESS_TOKEN` is required in live mode. The token
+  gates public live execution: `POST /api/runs` in live mode
+  requires the `X-Tribunal-Live-Access` request header with the
+  exact token. The token is never embedded in the frontend source
+  code; the frontend collects it from the user in a live-mode input.
+- In live mode, run creation is rate limited by a single-process
+  sliding window (`TRIBUNAL_API_MAX_RUNS_PER_WINDOW`, default 1, and
+  `TRIBUNAL_API_RATE_WINDOW_SECONDS`, default 1). This is a coarse
+  protection, not a distributed rate-limit service.
+- Incoming request bodies are rejected above 1,000,000 bytes.
+- Simultaneous live requests are bounded by
+  `TRIBUNAL_LLM_MAX_CONCURRENCY` (default 1).
+
 ## Orchestration
 
 `app/orchestrator.py` executes four advocate tasks concurrently with

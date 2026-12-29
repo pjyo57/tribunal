@@ -666,3 +666,139 @@ checklist in the Task 004 section still applies.
   zero.
 - Live OpenRouter execution, deployment and Git commit/push
   remain outside Task 005 scope.
+
+## Task 005B — Live Integration Hardening
+
+Date: 2026-12-23
+
+The Task 005B implementation was interrupted when the laptop was
+closed on 2026-12-22. Partial uncommitted changes existed in
+`app/config.py` and `app/llm_client.py`. Recovery preserved the
+useful partial work (official endpoint validation, run-scoped
+observation helpers, deadline enforcement, response/usage
+validation, configuration validation) and completed the remaining
+requirements in configuration, orchestrator, API, frontend and
+tests. No real API calls, credential access or Git commit/push
+occurred.
+
+### Commands and Actual Results
+
+1. Full automated suite:
+
+   Command:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   145 passed, 2 warnings in 6.46s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry
+   import and Starlette TestClient/httpx compatibility).
+
+2. Same suite with private course assets temporarily moved aside:
+
+   ```bash
+   mv assets/private /tmp/opencode/private_backup_task005b
+   .venv/bin/pytest -q
+   mv /tmp/opencode/private_backup_task005b assets/private
+   ```
+
+   Actual result:
+
+   ```text
+   145 passed, 2 warnings in 6.25s
+   ```
+
+3. Python compilation check:
+
+   Command:
+
+   ```bash
+   .venv/bin/python -m compileall -q app tests
+   ```
+
+   Actual result: command exited successfully with no output.
+
+4. JavaScript syntax validation:
+
+   Command:
+
+   ```bash
+   node --check frontend/app.js
+   ```
+
+   Actual result: command exited successfully with no output.
+
+5. Git whitespace check:
+
+   Command:
+
+   ```bash
+   git diff --check
+   ```
+
+   Actual result: command exited successfully with no output.
+
+6. Asset validation including source fidelity:
+
+   Command:
+
+   ```bash
+   .venv/bin/python scripts/validate_assets.py --check-source
+   ```
+
+   Actual result: `PASS: Tribunal asset validation succeeded.`
+   with `Source fidelity: 211 source-derived strings found
+   verbatim`.
+
+### Automated Coverage Added in Task 005B
+
+Tests were added or updated for:
+
+- Malicious and malformed provider base URLs (arbitrary host,
+  HTTP, credentials in URL, explicit port, query, fragment,
+  wrong path).
+- Truncated completions (`finish_reason` other than `stop`),
+  provider error payloads, unexpected HTTP statuses,
+  redirects (never followed) and missing actual model metadata.
+- Invalid usage metrics (negative, non-integer, non-finite) and
+  missing usage remaining unknown.
+- Configured maximum completion token limits for output length
+  and reported completion tokens.
+- Run-scoped observability: observations carry the run ID,
+  pending agents never inherit another run's observations, and
+  stale observations are not returned for another run.
+- Hard deadlines during queueing (semaphore wait) and during
+  retries.
+- Invalid numeric configuration values and the required
+  `TRIBUNAL_LIVE_ACCESS_TOKEN` in live mode.
+- Live API access token gate (`X-Tribunal-Live-Access`), live
+  run rate limit and the 1,000,000-byte request body bound.
+- Frontend live access token input (user-entered, never embedded
+  in frontend source code).
+
+Existing simulated provider tests were updated to use the
+official endpoint `https://openrouter.ai/api/v1` while keeping
+HTTPX `MockTransport` injection; production endpoint validation
+was not weakened.
+
+### Remaining Limitations
+
+- Genuine live model execution with real OpenRouter credentials
+  remains unverified and must be performed by an independent
+  human.
+- Simulated provider responses are not genuine AI judgments.
+- The live access token is a shared secret entered by the user in
+  the browser; it is not a per-user authentication and must be
+  protected by the deployment environment.
+- The run rate limit is single-process and applies only in live
+  mode.
+- The request body limit is based on the declared
+  `Content-Length`; chunked bodies without a declared length are
+  not rejected by this check.

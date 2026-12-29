@@ -20,6 +20,7 @@ def test_live_mode_api_run(
     monkeypatch.setenv("TRIBUNAL_LLM_MODE", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "synthetic-key")
     monkeypatch.setenv("OPENROUTER_MODEL", "synthetic/model")
+    monkeypatch.setenv("TRIBUNAL_LIVE_ACCESS_TOKEN", "synthetic-access-token")
     transport = FakeOpenRouterTransport()
     client = make_live_client(transport)
     app = create_app(
@@ -32,7 +33,11 @@ def test_live_mode_api_run(
         assert health.status_code == 200
         assert health.json()["execution_mode"] == "live"
 
-        response = api_client.post("/api/runs", json={"case_id": CASE_ID})
+        response = api_client.post(
+            "/api/runs",
+            json={"case_id": CASE_ID},
+            headers={"X-Tribunal-Live-Access": "synthetic-access-token"},
+        )
         assert response.status_code == 201
         body = response.json()
         assert body["execution_mode"] == "live"

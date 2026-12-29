@@ -126,10 +126,24 @@ Completed:
   (requested model, actual returned model, execution mode,
   attempts, latency, token usage where reported, cost where
   reported, sanitized failure category).
+- Task 005B live integration hardening implemented and
+  verified: official-endpoint-only provider URL validation,
+  run-scoped observability with run IDs on observations,
+  hard end-to-end deliberation deadlines (including semaphore
+  waiting, provider requests and retry delays), strict
+  provider response/usage validation, numeric configuration
+  validation, `TRIBUNAL_LIVE_ACCESS_TOKEN` gating of public
+  live execution, live run rate limiting, a 1,000,000-byte
+  incoming request body bound and synthetic endpoint-based
+  regression tests.
+- Task 005B automated tests executed: 145 passed, including
+  run-scoped observability, deadline, response/usage
+  validation, endpoint security, configuration, access gate,
+  rate limit and request-size tests.
 
 Pending:
 
-- Human review of Task 005 working-tree changes and
+- Human review of Task 005B working-tree changes and
   approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
@@ -140,10 +154,10 @@ Pending:
 
 ## Current Development Goal
 
-Review and verify the Task 005 live-mode implementation and
-mock-mode frontend and backend hardening before deployment.
-Genuine live model execution remains pending independent human
-verification.
+Review and verify the Task 005B live integration hardening
+and the mock-mode frontend and backend hardening before
+deployment. Genuine live model execution remains pending
+independent human verification.
 
 ## Task 003 — Backend Implementation
 

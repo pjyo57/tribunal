@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import hmac
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from app.rate_limit import SlidingWindowRateLimiter
 
 from app.asset_loader import (
     AssetConfigurationError,
@@ -24,6 +28,40 @@ from app.storage import SQLiteStorage, sanitize_error
 ROOT_DIR = Path(__file__).resolve().parents[1]
 FRONTEND_DIR = ROOT_DIR / "frontend"
 
+MAX_REQUEST_BYTES = 1_000_000
+
+LIVE_ACCESS_HEADER = "X-Tribunal-Live-Access"
+
+_BODY_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+
+class _RequestSizeLimitMiddleware:
+    """Reject requests whose declared body size exceeds the limit."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] == "http" and scope["method"] in _BODY_METHODS:
+            declared_size: int | None = None
+            for name, value in scope.get("headers", []):
+                if name == b"content-length":
+                    try:
+                        declared_size = int(value.decode("ascii", "replace"))
+                    except ValueError:
+                        declared_size = None
+                    break
+            if declared_size is not None and declared_size > MAX_REQUEST_BYTES:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request body too large."},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
 
 def create_app(
     asset_dir: Path | str | None = None,
@@ -38,6 +76,12 @@ def create_app(
         except ConfigError as exc:
             raise LLMClientError(str(exc)) from exc
     mode = config.llm_mode
+    live_access_token = (getattr(config, "live_access_token", None) or "").strip() or None
+    if mode == "openrouter" and live_access_token is None:
+        raise LLMClientError(
+            "OpenRouter mode requires TRIBUNAL_LIVE_ACCESS_TOKEN; "
+            "public live execution is gated by an access token."
+        )
     if db_path is None:
         db_path = str(config.db_path)
     loader = asset_loader or AssetLoader(asset_dir)
@@ -68,6 +112,15 @@ def create_app(
     app.state.orchestrator = orchestrator
     app.state.execution_mode = orchestrator.execution_mode
     app.state.llm_client = resolved_client
+    app.state.live_access_token = live_access_token if mode == "openrouter" else None
+    app.state.run_rate_limiter = None
+    if mode == "openrouter":
+        app.state.run_rate_limiter = SlidingWindowRateLimiter(
+            getattr(config, "api_max_runs_per_window", 1),
+            getattr(config, "api_rate_window_seconds", 1.0),
+        )
+
+    app.add_middleware(_RequestSizeLimitMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
@@ -173,7 +226,25 @@ def create_app(
         return assets.charge_sheet
 
     @app.post("/api/runs", response_model=RunRecord, status_code=201)
-    async def create_run(request: RunCreateRequest) -> RunRecord:
+    async def create_run(
+        http_request: Request, request: RunCreateRequest
+    ) -> RunRecord:
+        expected_token = app.state.live_access_token
+        if expected_token is not None:
+            provided_token = http_request.headers.get(LIVE_ACCESS_HEADER)
+            if provided_token is None or not hmac.compare_digest(
+                expected_token, provided_token
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Live access token required.",
+                )
+        rate_limiter = app.state.run_rate_limiter
+        if rate_limiter is not None and not rate_limiter.allow():
+            raise HTTPException(
+                status_code=429,
+                detail="Too many run creation requests; retry later.",
+            )
         if request.charge_sheet is not None:
             submitted = request.charge_sheet
             assets = load_assets(submitted.case_id)

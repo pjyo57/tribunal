@@ -22,7 +22,7 @@ def make_settings(**overrides: Any) -> LLMSettings:
         "mode": "openrouter",
         "api_key": "synthetic-openrouter-key",
         "model": "synthetic/openrouter-model",
-        "base_url": "https://openrouter.test/api/v1",
+        "base_url": "https://openrouter.ai/api/v1",
         "timeout": 5.0,
         "max_retries": 0,
         "max_concurrency": 1,
@@ -38,7 +38,7 @@ def make_config() -> OpenRouterConfig:
     return OpenRouterConfig(
         api_key="synthetic-openrouter-key",
         model="synthetic/openrouter-model",
-        base_url="https://openrouter.test/api/v1",
+        base_url="https://openrouter.ai/api/v1",
     )
 
 

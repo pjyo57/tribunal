@@ -273,6 +273,7 @@ class JudgeOutput(StrictModel):
 
 class LLMObservation(StrictModel):
     agent_id: NonEmptyStr
+    run_id: str | None = None
     requested_model: str | None = None
     actual_model: str | None = None
     execution_mode: str

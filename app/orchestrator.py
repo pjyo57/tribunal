@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -85,6 +86,7 @@ class TribunalOrchestrator:
 
         run_id = str(uuid.uuid4())
         created_at = utc_now()
+        self._bind_run_scope(run_id)
         advocates = [
             AgentExecutionStatus(
                 agent_id=profile.agent_id,
@@ -207,20 +209,37 @@ class TribunalOrchestrator:
         self.storage.save_run(record)
         return record
 
-    def _observation_for(self, agent_id: str) -> LLMObservation:
+    def _bind_run_scope(self, run_id: str) -> None:
+        setter = getattr(self.llm_client, "set_run_scope", None)
+        if callable(setter):
+            setter(run_id)
+
+    def _observation_for(
+        self, agent_id: str, run_id: str | None = None
+    ) -> LLMObservation:
         getter = getattr(self.llm_client, "get_observation", None)
-        observation = getter(agent_id) if callable(getter) else None
+        observation = None
+        if callable(getter):
+            try:
+                parameters = inspect.signature(getter).parameters
+            except (TypeError, ValueError):  # pragma: no cover - defensive
+                parameters = {}
+            if "run_id" in parameters:
+                observation = getter(agent_id, run_id)
+            else:
+                observation = getter(agent_id)
         if observation is None:
             observation = LLMObservation(
                 agent_id=agent_id,
                 execution_mode=self.execution_mode,
+                run_id=run_id,
             )
         return observation
 
     def _attach_observability(self, record: RunRecord) -> RunRecord:
         observability: dict[str, LLMObservation] = {}
         for agent in list(record.advocates) + list(record.judges):
-            observation = self._observation_for(agent.agent_id)
+            observation = self._observation_for(agent.agent_id, record.run_id)
             if agent.status == "pending":
                 observation = observation.model_copy(
                     update={"attempts": 0, "failure_category": None}

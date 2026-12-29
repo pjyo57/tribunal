@@ -63,9 +63,10 @@ results.
 
 Mock mode is the default and requires no API credentials. To run the
 workflow against OpenRouter, set `TRIBUNAL_LLM_MODE=openrouter` and
-provide `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. Explicit
-environment variables take precedence over the ignored local `.env`
-file. Live mode requires both values and never falls back to mock.
+provide `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` and
+`TRIBUNAL_LIVE_ACCESS_TOKEN`. Explicit environment variables take
+precedence over the ignored local `.env` file. Live mode requires
+all three values and never falls back to mock.
 
 Reliability settings (all optional):
 
@@ -84,6 +85,30 @@ never retried. Each run record includes per-agent observability:
 requested model, actual returned model, execution mode, request
 attempts, latency, token usage where reported, cost where reported,
 and a sanitized failure category where a request failed.
+
+Task 005B hardening additionally enforces:
+
+- `OPENROUTER_BASE_URL` must be the official endpoint
+  `https://openrouter.ai/api/v1`; arbitrary hosts, insecure HTTP,
+  credentials in URLs, explicit ports, query strings and fragments are
+  rejected on every construction path.
+- Provider responses must be success responses with chat choices,
+  `finish_reason: "stop"`, non-empty message content and a single
+  JSON object. Provider error payloads, truncated completions,
+  malformed, negative or non-finite usage metrics, missing actual
+  model metadata (kept unknown) and configured maximum completion
+  token limits are rejected.
+- Observations are bound to their run and agent; pending agents
+  never inherit another run's observations.
+- Each live request is bounded by the total execution time budget,
+  including semaphore waiting, provider requests and retry delays.
+- Public live execution is gated by `TRIBUNAL_LIVE_ACCESS_TOKEN`:
+  `POST /api/runs` in live mode requires the
+  `X-Tribunal-Live-Access` request header with the exact token.
+- In live mode, run creation is rate limited
+  (`TRIBUNAL_API_MAX_RUNS_PER_WINDOW`, default 1, per
+  `TRIBUNAL_API_RATE_WINDOW_SECONDS`, default 1).
+- Incoming request bodies are rejected above 1,000,000 bytes.
 
 No real API calls were made during Task 005; automated tests use
 HTTPX `MockTransport` with synthetic credentials and simulated
@@ -167,7 +192,11 @@ databases, so they run from a fresh public clone without private
 course assets or API credentials. Task 004 verification passed 81
 tests, including the same suite without private assets present.
 Task 005 added simulated live OpenRouter tests (HTTPX
-`MockTransport`) and the full suite passes with 113 tests.
+`MockTransport`) and the full suite passed with 113 tests.
+Task 005B added endpoint security, run-scoped observability,
+deadline enforcement, response and usage validation, configuration
+validation, the live access token gate, the live run rate limit and
+request-size bounds; the full suite passes with 144 tests.
 
 ## Documentation
 

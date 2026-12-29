@@ -312,6 +312,7 @@ class LLMObservation(StrictModel):
     completion_tokens: int | None = None
     total_tokens: int | None = None
     cost: float | None = None
+    finish_reason: str | None = None
     failure_category: str | None = None
     model_mismatch: bool | None = None
 

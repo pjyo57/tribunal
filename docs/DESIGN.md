@@ -168,9 +168,10 @@ constant.
   actual returned model, execution mode, request attempts, latency,
   prompt/completion/total token usage (unknown when the provider
   omits usage), provider-reported cost (unknown when omitted) and a
-  sanitized failure category for failed requests. Missing metrics
+  sanitized failure category for failed requests. Task 007 also records
+  a sanitized provider `finish_reason` when supplied. Missing metrics
   remain unknown, not fabricated as zero. Legacy records without
-  `observability` remain loadable.
+  these fields remain loadable with safe defaults.
 - The orchestrator rejects unsupported execution modes explicitly
   with `UnsupportedExecutionModeError` before creating a run.
 - Secret-like model configuration keys (API keys, authorization,
@@ -229,7 +230,9 @@ workflow.
   configured maximum, then fail).
 - Provider error payloads are rejected.
 - `finish_reason` must be `stop`; truncated or empty completions are
-  rejected.
+  rejected. Task 007 records the sanitized `finish_reason` and adds
+  bounded same-model recovery for token-limit truncation as described
+  below.
 - Message content must be a non-empty string (or a list of text parts).
 - Usage metrics must be non-negative integers; negative, non-integer
   or non-finite values are treated as unknown, not zero.
@@ -609,3 +612,57 @@ rendering.
 Browser automation was unavailable in the local environment, so visual
 layout and interactive browser states require the manual checklist in
 `docs/VERIFICATION.md`.
+
+
+## Task 007 — Final Deployment Reliability
+
+Task 007 addresses two observed deployed issues without changing the
+seven verified model assignments, strict validators, participant
+independence, authentication, stage barrier or execution limits.
+
+### Frontend execution-mode resolution
+
+- `frontend/app.js` fetches `/health` and `/api/tribunal-config`
+  independently. Each source is treated as available only when its
+  request succeeds.
+- Only `mock` and `live` are accepted as supported execution modes.
+- If `/health` is unavailable (for example blocked by a browser client),
+  the validated `execution_mode` from `/api/tribunal-config` is used.
+- If both sources respond with supported but different modes, the
+  resolved mode is unknown (`conflict`). If either responding source
+  supplies an unsupported mode, the resolved mode is unknown
+  (`unsupported`). If neither source is available, the mode is unknown
+  (`unavailable`).
+- Unknown modes are shown explicitly, disable run submission and keep the
+  live access token field hidden. The token field is visible only in
+  confirmed live mode and is hidden in mock and unknown modes.
+- Backend live access token authentication remains unchanged.
+
+### Provider finish reasons and bounded truncation recovery
+
+- `LLMObservation` adds `finish_reason` (default `null` for legacy
+  records). Provider finish reasons are sanitized to a bounded allowed
+  token (`[a-z0-9][a-z0-9_.-]{0,63}` after trimming/lowercasing);
+  unsafe or malformed values are recorded as `unknown` and no raw text is
+  exposed.
+- Provider completion metadata (actual model, usage and cost where valid,
+  and finish reason) is captured before an incomplete response is
+  rejected, so failed attempts preserve available observability metadata
+  without inventing missing values.
+- Non-`stop` completions are distinguished:
+  - `finish_reason=length` raises `LLMTruncatedOutputError` with failure
+    category `truncated_response`.
+  - Other incomplete finish reasons raise `LLMIncompleteResponseError`
+    with failure category `incomplete_response` (for example
+    `content_filter`).
+  - Other provider response errors keep `malformed_response`.
+- `TribunalOrchestrator` recovers only `LLMTruncatedOutputError` through
+  the existing bounded same-model validation-correction loop (at most two
+  corrections, same assigned model, sanitized feedback, no model
+  substitution or mock fallback). The correction request asks for a
+  fresh, complete and concise JSON response and never replays or
+  concatenates the truncated content.
+- Content-filter or safety-related termination and other incomplete
+  responses are not retried as validation corrections; they fail as
+  explicit incomplete responses. The advocate-before-judge stage barrier
+  and overall deadline/concurrency/retry limits are unchanged.

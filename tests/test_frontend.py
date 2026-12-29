@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -101,3 +105,98 @@ def test_private_assets_and_unintended_files_are_not_served(
         for path in exposed_paths:
             response = client.get(path)
             assert response.status_code == 404, path
+
+
+def test_execution_mode_resolution_handles_fallback_conflicts_and_unknowns() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is unavailable for frontend behavior verification")
+    script_path = FRONTEND_DIR / "app.js"
+    harness = """
+const mode = require(process.argv[1]);
+const cases = {
+  blockedHealthValidLiveFallback: mode.resolveExecutionMode(
+    { available: false, value: null },
+    { available: true, value: "live" }
+  ),
+  blockedHealthValidMockFallback: mode.resolveExecutionMode(
+    { available: false, value: null },
+    { available: true, value: "mock" }
+  ),
+  conflictingModes: mode.resolveExecutionMode(
+    { available: true, value: "mock" },
+    { available: true, value: "live" }
+  ),
+  unknownHealthMode: mode.resolveExecutionMode(
+    { available: true, value: "staging" },
+    { available: true, value: "live" }
+  ),
+  unknownConfigMode: mode.resolveExecutionMode(
+    { available: true, value: "live" },
+    { available: true, value: "preview" }
+  ),
+  bothUnavailable: mode.resolveExecutionMode(
+    { available: false, value: null },
+    { available: false, value: null }
+  ),
+  validAgreement: mode.resolveExecutionMode(
+    { available: true, value: "live" },
+    { available: true, value: "live" }
+  ),
+  conflictMessage: mode.executionModeIssueMessage("conflict"),
+  unsupportedMessage: mode.executionModeIssueMessage("unsupported"),
+  unavailableMessage: mode.executionModeIssueMessage("unavailable"),
+};
+process.stdout.write(JSON.stringify(cases));
+"""
+    result = subprocess.run(
+        [node, "-e", harness, str(script_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    cases = json.loads(result.stdout)
+    assert cases["blockedHealthValidLiveFallback"] == {
+        "mode": "live",
+        "issue": None,
+        "source": "config",
+    }
+    assert cases["blockedHealthValidMockFallback"] == {
+        "mode": "mock",
+        "issue": None,
+        "source": "config",
+    }
+    assert cases["conflictingModes"] == {
+        "mode": None,
+        "issue": "conflict",
+        "source": None,
+    }
+    assert cases["unknownHealthMode"]["mode"] is None
+    assert cases["unknownHealthMode"]["issue"] == "unsupported"
+    assert cases["unknownConfigMode"]["mode"] is None
+    assert cases["unknownConfigMode"]["issue"] == "unsupported"
+    assert cases["bothUnavailable"] == {
+        "mode": None,
+        "issue": "unavailable",
+        "source": None,
+    }
+    assert cases["validAgreement"] == {
+        "mode": "live",
+        "issue": None,
+        "source": "health",
+    }
+    for key in ("conflictMessage", "unsupportedMessage", "unavailableMessage"):
+        assert "Runs are disabled" in cases[key]
+
+
+def test_frontend_health_fallback_token_visibility_and_submission_guards() -> None:
+    script = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'fetchJson("/health")' in script
+    assert 'fetchJson("/api/tribunal-config")' in script
+    assert "state.executionMode = resolvedMode.mode" in script
+    assert 'return normalized === "mock" || normalized === "live"' in script
+    assert "dom.liveAccessTokenBox.hidden = true" in script
+    assert 'dom.liveAccessTokenBox.hidden = mode !== "live"' in script
+    assert "dom.conveneButton.disabled = locked || !hasCase || !mode" in script
+    assert "if (!mode) {" in script
+    assert 'X-Tribunal-Live-Access' in script

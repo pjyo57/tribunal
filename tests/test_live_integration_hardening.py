@@ -111,13 +111,19 @@ def test_openrouter_config_rejects_non_official_endpoint() -> None:
             )
 
 
-def test_truncated_completion_is_rejected() -> None:
+def test_truncated_completion_is_rejected_with_finish_reason_metadata() -> None:
+    from app.llm_client import LLMTruncatedOutputError
+
     client = make_client([(("response", truncated_response()))])
-    with pytest.raises(LLMResponseError):
-        run(client.complete(simple_request()))
-    observation = client.get_observation(simple_request().agent_id)
+    request = simple_request()
+    with pytest.raises(LLMTruncatedOutputError):
+        run(client.complete(request))
+    observation = client.get_observation(request.agent_id)
     assert observation is not None
-    assert observation.failure_category == "malformed_response"
+    assert observation.failure_category == "truncated_response"
+    assert observation.finish_reason == "length"
+    assert observation.actual_model == "synthetic/returned-model"
+    assert observation.attempts == 1
 
 
 def test_provider_error_payload_is_rejected() -> None:

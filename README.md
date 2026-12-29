@@ -1,223 +1,185 @@
 # The Tribunal
 
-An agentic web application developed for the Agentic Software
-Engineering course at Plaksha University.
+**Public deployed application:** https://tribunal-a6sz.onrender.com
 
-## Objective
+The Tribunal is an agentic web application developed for the Agentic
+Software Engineering course at Plaksha University. It helps a human
+examine a controversial decision through four independent advocates and
+three independent judges, each applying a distinct moral or political
+perspective. It presents separate reasoned judgments and never replaces
+human judgment or aggregates verdicts.
 
-Examine a decision through four independent advocates and
-three independent judges, each applying a distinct perspective.
+The initial case is **TRB-JS-001**: Was Jon Snow justified in killing
+Daenerys Targaryen, judged using information reasonably available at the
+time?
 
-The system presents three reasoned verdicts separately.
-The final judgment remains with the human user.
+## Tribunal Versions
 
-## Initial Case
+Both versions run in the same repository and deployed application with
+the same charge sheet, profiles, prompts, strict validators, independence
+rules, stage barriers and output formats. Model assignments are configured
+server-side; the browser selects only the version, never arbitrary model
+identifiers.
 
-TRB-JS-001: Was Jon Snow justified in killing Daenerys Targaryen?
-
-## Development Approach
-
-The application is developed by directing OpenCode through
-specification-driven, iterative and auditable engineering.
-
-## Current Status
-
-Task 002 structured case assets were prepared, independently
-verified and approved.
-
-Task 003 implemented and independently verified the backend in
-**mock mode**: strict Pydantic v2 validation, asset loading,
-independent prompt construction, deterministic mock LLM responses,
-asynchronous seven-agent orchestration, SQLite persistence, FastAPI
-endpoints and automated tests.
-
-Task 004 added targeted backend hardening and a complete responsive
-frontend served by FastAPI:
-
-- Safe case-identifier validation and asset-path confinement.
-- Execution mode and model metadata derived from the configured
-  client, with unsupported modes rejected explicitly.
-- Explicit prompt hierarchy distinguishing trusted workflow rules,
-  approved role instructions, and untrusted charge-sheet/generated
-  argument data.
-- Runtime removal of post-decision sentences from profile context
-  without modifying original private assets.
-- Sanitized API errors that do not expose internal paths, stack
-  traces or credential-like values.
-- Responsive judicial interface with an editable/resettable charge
-  sheet, mock-mode labeling, independent advocate and judge panels,
-  interactive fact traceability from the run snapshot, human
-  reflection (not persisted), run history and explicit failure states.
-
-Task 005 added live OpenRouter LLM integration using simulated HTTP
-responses only (HTTPX `MockTransport`); no real API calls were made.
-Task 005B added live integration hardening. Task 005C completed the
-remaining hardening and added both required Tribunal versions:
-
-- **Version 1** (`version_1`): one configured LLM plays all seven
+- **Version 1 (`version_1`)**: one configured LLM plays all seven
   participants.
-- **Version 2** (`version_2`): seven distinct configured LLMs, one per
-  participant.
+  - Local evaluation and deployed configuration:
+    `deepseek/deepseek-v4.1-flash`.
+- **Version 2 (`version_2`)**: seven distinct configured LLMs, one per
+  official participant.
+  - Jon Snow: `deepseek/deepseek-v4.1-flash`
+  - Tyrion Lannister: `qwen/qwen3.7-flash`
+  - Daenerys Targaryen: `google/gemma-4-31b-it`
+  - Grey Worm: `nvidia/nemotron-3.5-lightning`
+  - Judge A (Duty and Right): `openai/gpt-oss-20b`
+  - Judge B (Harm and Liberty): `mistralai/mistral-small-3.2-24b-instruct`
+  - Judge C (Power and Responsibility): `z-ai/glm-5.3-flash`
 
-Both versions run in the same application and share the same charge
-sheet, profiles, prompts, independence rules, evidence traceability and
-output formats. The frontend lets the user select either version and
-displays the server-configured assignments.
+## Architecture and Independent Workflow
 
-Task 005D added bounded same-model validation recovery for the
-observed live validation failures:
+- **Backend:** Python 3.10-compatible FastAPI application with Pydantic v2
+  strict schemas as the single source of truth for assets and outputs.
+- **Frontend:** plain HTML, CSS and JavaScript served by FastAPI.
+- **Orchestration:** Python `asyncio`, with independent participant calls
+  and bounded concurrency.
+- **LLM provider:** OpenRouter over HTTPS; mock mode requires no
+  credentials.
+- **Persistence:** SQLite run records with charge-sheet snapshots,
+  validated outputs, failures and per-agent observability.
+- **Deployment:** Render free Python web service configured by
+  `render.yaml`.
 
-- After an output validation failure, a participant gets at most two
-  correction attempts (initial attempt plus two corrections).
-- Corrections use the participant's same assigned model, the same
-  version-specific assignments and the same strict validators; no
-  model substitution, mock fallback, truncation or silent rewriting
-  occurs.
-- Each correction sends sanitized validation feedback and requests one
-  complete corrected JSON response. Participant independence and the
-  advocate-before-judge stage barrier are preserved.
-- Correction attempts share the client concurrency limit, provider
-  retry policy and overall deliberation deadline. Provider failures
-  such as exhausted HTTP 429 retries are not converted into
-  corrections.
-- Observability records `correction_attempts` per participant and
-  cumulative attempts, latency, token usage and cost across attempts
-  where reported; missing metrics remain unknown, not zero.
-- Shared prompts state that position must be exactly one sentence,
-  closing targets 80-100 words with a maximum of 120, and agents must
-  distinguish facts, predictions and assumptions without introducing
-  unsupported factual claims.
+The workflow has two strict stages:
 
-Genuine live model execution was completed and recorded in
-`docs/LIVE_EVALUATION.md` for both Tribunal versions. Live outputs are
-genuine model outputs only when a real OpenRouter run is performed by a
-human; otherwise failed live requests are shown as failures and never
-replaced by mock results.
+1. Four independent advocates receive the same submitted charge sheet and
+   only their own profile. They execute concurrently and never see each
+   other's outputs.
+2. Three independent judges receive the original charge sheet, all four
+   validated advocate arguments and only their own profile. Judges never
+   see other judges' profiles, reasoning or verdicts.
 
-Task 006 prepares secure Render deployment without changing the core
-deliberation workflow:
+If any advocate fails validation, judges are not convened. If a judge
+fails, other validated judge outputs remain visible and the run is marked
+`incomplete`. Verdicts are never aggregated, ranked, merged or replaced by
+a default. Failed executions never become verdicts.
 
-- `render.yaml` defines a single free Python web service with
-  `pip install -r requirements.txt`, a single Uvicorn worker bound to
-  `0.0.0.0` and `$PORT`, health check `/health`, and secret environment
-  variables that are not committed.
-- Private JSON assets are provisioned at startup from a Render secret
-  file containing a base64-encoded ZIP archive. `app/provision_assets.py`
-  validates base64, archive structure, paths, file types, sizes,
-  required assets and strict asset schemas before installing the assets
-  atomically. Unsafe entries, traversal, symlinks, duplicates, encrypted
-  entries, oversized archives and invalid assets abort startup without
-  replacing existing assets.
-- Deployment documentation, free-hosting limitations and synthetic
-  provisioning regression tests were added.
-- Task 006B pins the exact model assignments and reliability settings
-  from the successful genuine live evaluations in `render.yaml`, keeps
-  the secret declarations unchanged and hardens provisioning backup
-  restoration so failed installs preserve the previous assets.
+## Key Features and Reliability Safeguards
 
-## Live OpenRouter Mode (Simulated Only)
+- Editable, resettable charge sheet with stable fact IDs and run-snapshot
+  fact traceability.
+- Side-by-side independent judicial verdicts and browser-only human
+  reflection (not persisted).
+- Run history and explicit `running`, `completed`, `failed` and
+  `incomplete` states.
+- Strict validation of agent JSON, verdict values, argument counts,
+  fact-ID references, one-sentence positions and closing length limits.
+- Official-endpoint-only OpenRouter base URL validation; no redirects;
+  auth failures are not retried.
+- Bounded retries with backoff and `Retry-After`, one hard deliberation
+  deadline, bounded concurrency and bounded concurrent/queued runs.
+- Live execution gated by `TRIBUNAL_LIVE_ACCESS_TOKEN` via the
+  `X-Tribunal-Live-Access` header; users enter the token in the browser,
+  and no secret is embedded in frontend source code.
+- Incoming request bodies bounded by actual received bytes; charge-sheet
+  fields and collection sizes are bounded.
+- Per-agent observability records requested model, actual returned model,
+  mismatches, execution mode, attempts, correction attempts, latency,
+  token usage and cost where reported, sanitized failure category and
+  sanitized provider `finish_reason`. Missing metrics remain unknown.
+- Bounded same-model validation recovery: at most two corrections per
+  participant with sanitized feedback and a fresh, complete, concise JSON
+  request. Models are never substituted and there is no mock fallback.
+- Token-limit truncation (`finish_reason=length`) is distinguished from
+  other incomplete responses and uses the same bounded same-model recovery.
+  Content-filter or safety-related termination is not retried as a
+  validation correction, and truncated fragments are never accepted or
+  concatenated.
+- Frontend execution-mode handling: the browser uses `/health` and falls
+  back to the validated `execution_mode` from `/api/tribunal-config` when
+  `/health` is blocked. Only `mock` and `live` are accepted; conflicting
+  or unknown modes disable run submission and hide the live token field.
+- Secure startup provisioning of private JSON assets from a base64-encoded
+  Render secret ZIP, with path, type, size, required-asset and schema
+  validation plus atomic installation and backup recovery.
 
-Mock mode is the default and requires no API credentials. To run the
-workflow against OpenRouter, set `TRIBUNAL_LLM_MODE=openrouter` and
-provide `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN`. Explicit
-environment variables take precedence over the ignored local `.env`
-file. Live mode requires the key and access token and never falls back
-to mock.
+## Actual Local Live Evaluation
 
-### Tribunal Versions and Model Assignment
+Genuine local live evaluations of both versions were completed on
+29 December 2026 and are recorded in `docs/LIVE_EVALUATION.md`.
 
-Model assignments are server-side configuration; clients submit only
-the version, never arbitrary model IDs. Both versions use built-in
-OpenRouter default assignments (which can be overridden from the
-environment or ignored `.env` file):
+- Version 1 run: `7f4f5f0e-c41b-46b2-a3a5-86186d2bd0a6`
+- Version 2 run: `7986a535-a6df-4df6-a7d3-f9c1a6b6ec93`
 
-- **Version 1** uses one model for all seven participants.
-  Precedence: `TRIBUNAL_VERSION1_MODEL`, legacy `OPENROUTER_MODEL`,
-  built-in default.
-- **Version 2** uses seven distinct models, one for each official
-  participant. Override individual assignments with
-  `TRIBUNAL_VERSION2_MODEL_JON_SNOW`,
-  `TRIBUNAL_VERSION2_MODEL_TYRION_LANNISTER`,
-  `TRIBUNAL_VERSION2_MODEL_DAENERYS_TARGARYEN`,
-  `TRIBUNAL_VERSION2_MODEL_GREY_WORM`,
-  `TRIBUNAL_VERSION2_MODEL_JUDGE_A`,
-  `TRIBUNAL_VERSION2_MODEL_JUDGE_B` and
-  `TRIBUNAL_VERSION2_MODEL_JUDGE_C`. All seven must be assigned and
-  distinct; duplicate assignments are rejected.
+| Metric | Version 1 | Version 2 |
+|---|---:|---:|
+| Actual distinct models | 1 | 7 |
+| Validated participants | 7/7 | 7/7 |
+| API attempts | 7 | 9 |
+| Validation corrections | 0 | 2 |
+| First-attempt success | 100% | 71.43% |
+| Final participant success | 100% | 100% |
+| Input tokens | 30055 | 39876 |
+| Output tokens | 34731 | 18927 |
+| Total tokens | 64786 | 58803 |
+| Duration (seconds) | 152.98 | 138.52 |
+| Reported cost (USD) | 0.0252127662 | 0.008428506 |
 
-Reliability settings (all optional):
+| Judge | Version 1 | Version 2 |
+|---|---|---|
+| Duty and Right | NOT JUSTIFIED | NOT JUSTIFIED |
+| Harm and Liberty | JUSTIFIED | JUSTIFIED |
+| Power and Responsibility | JUSTIFIED | JUSTIFIED |
 
-- `TRIBUNAL_LLM_TIMEOUT=30`
-- `TRIBUNAL_LLM_MAX_RETRIES=2`
-- `TRIBUNAL_LLM_MAX_CONCURRENCY=1`
-- `TRIBUNAL_LLM_BACKOFF_BASE_DELAY=0.5`
-- `TRIBUNAL_LLM_BACKOFF_MULTIPLIER=2.0`
-- `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=300`
-- `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS=8192`
-- `TRIBUNAL_API_MAX_CONCURRENT_RUNS=1`
-- `TRIBUNAL_API_MAX_QUEUED_RUNS=0`
+No collective verdict is generated. In these observed runs Version 2 used
+seven distinct models, had 66.57% lower reported API cost, 9.45% shorter
+duration and 9.23% fewer total tokens; Version 1 required no validation
+corrections. One successful run per version is not enough for general
+comparative conclusions.
 
-Retries cover rate limits (HTTP 429), transient server errors
-(HTTP 408, 500, 502, 503, 504), network failures and timeouts,
-respecting `Retry-After` within the total execution time budget.
-Authentication failures (HTTP 401/403) and invalid configuration are
-never retried. Each run record includes per-agent observability:
-requested model, actual returned model, execution mode, request
-attempts, latency, token usage where reported, cost where reported,
-and a sanitized failure category where a request failed.
+## Honest Deployed Evaluation Status
 
-Task 005B hardening additionally enforces:
+The Render deployment succeeded on 29 December 2026, and public `/health`,
+case and configuration endpoints were verified. **Successful deployed live
+deliberations have not been verified yet.**
 
-- `OPENROUTER_BASE_URL` must be the official endpoint
-  `https://openrouter.ai/api/v1`; arbitrary hosts, insecure HTTP,
-  credentials in URLs, explicit ports, query strings and fragments are
-  rejected on every construction path.
-- Provider responses must be success responses with chat choices,
-  `finish_reason: "stop"`, non-empty message content and a single
-  JSON object. Provider error payloads, truncated completions,
-  malformed, negative or non-finite usage metrics, missing actual
-  model metadata (kept unknown) and configured maximum completion
-  token limits are rejected.
-- Observations are bound to their run and agent; pending agents
-  never inherit another run's observations.
-- Each live request is bounded by the total execution time budget,
-  including semaphore waiting, provider requests and retry delays.
-- Public live execution is gated by `TRIBUNAL_LIVE_ACCESS_TOKEN`:
-  `POST /api/runs` in live mode requires the
-  `X-Tribunal-Live-Access` request header with the exact token.
-- In live mode, run creation is rate limited
-  (`TRIBUNAL_API_MAX_RUNS_PER_WINDOW`, default 1, per
-  `TRIBUNAL_API_RATE_WINDOW_SECONDS`, default 1).
-- Incoming request bodies are rejected above 1,000,000 actual received
-  bytes, including chunked bodies without `Content-Length`.
-- Concurrent deliberations and queued run requests are bounded; excess
-  run creation returns HTTP 429 before provider calls start.
-- Task 005C fixes shared run-scope interference by keying observations
-  explicitly by run and agent, applies one deadline to the complete
-  deliberation including provider queue waiting, sends configured
-  `max_tokens` instead of comparing characters to tokens, and uses one
-  resolved configuration consistently for assets, database, limits and
-  capacity.
+Observed deployed runs:
 
-No real API calls were made during Tasks 005, 005B, 005C or 005D;
-automated tests use HTTPX `MockTransport` with synthetic credentials
-and simulated responses. The test suite is isolated from the local
-`.env` file.
+- **Version 1**, run `c052a761-800a-4582-bc2e-7b22c672effb`: four advocates
+  and two judges validated; Judge C failed because `finish_reason` was not
+  `stop`; run status `incomplete`.
+- **Version 2**, run `d400e103-4942-4f96-95f1-544eef9d4419`: three
+  advocates validated; Grey Worm failed because `finish_reason` was not
+  `stop`; judges were correctly not convened; run status `failed`.
 
-## Local Application Setup
+The exact provider finish reasons were not recorded in those deployed
+runs. Token-limit truncation is suspected but not confirmed. Task 007 adds
+sanitized `finish_reason` observability, bounded recovery for
+`finish_reason=length`, and the frontend execution-mode fallback. The
+deployed service must be redeployed and genuine live runs re-executed by a
+human before deployed success is claimed.
 
-Use a local virtual environment and keep credentials out of Git:
+## Live Access Token
+
+Live mode requires server-side secrets that are never committed:
+
+- `OPENROUTER_API_KEY`: OpenRouter API key.
+- `TRIBUNAL_LIVE_ACCESS_TOKEN`: high-entropy shared access token required
+  by the `X-Tribunal-Live-Access` header for live run creation.
+
+Users enter the live access token in the browser's live-mode token field.
+It is never embedded in frontend source code or returned by the API. Do
+not put either secret in `render.yaml`, `.env.example` or Git.
+
+## Local Setup and Testing
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-Mock mode requires no API credentials. Private structured assets are
-ignored by Git; configure their location with `TRIBUNAL_ASSET_DIR`
-(see `.env.example`).
-
-Start the application in mock mode:
+Mock mode needs no credentials. Private structured assets under
+`assets/private/` are ignored by Git; configure their location with
+`TRIBUNAL_ASSET_DIR` (see `.env.example`).
 
 ```bash
 TRIBUNAL_ASSET_DIR=assets/private \
@@ -226,207 +188,77 @@ TRIBUNAL_LLM_MODE=mock \
 .venv/bin/uvicorn app.main:app --reload
 ```
 
-Open the application at `http://127.0.0.1:8000/`.
+Open `http://127.0.0.1:8000/`. Interactive API docs are at `/docs`.
 
-- `/` serves the Tribunal frontend.
-- `/styles.css` and `/app.js` serve only the frontend assets.
-- `/docs` serves interactive API documentation.
-- Private course assets under `assets/private/` and `assets/source/`
-  are never exposed through HTTP static routes.
+For local live mode, set `TRIBUNAL_LLM_MODE=openrouter`,
+`OPENROUTER_API_KEY`, `TRIBUNAL_LIVE_ACCESS_TOKEN`, and the model
+assignments from the environment or the ignored local `.env` file.
+Explicit environment variables take precedence over `.env`. Live mode
+never falls back to mock mode.
 
-## User Flow
-
-1. Review the loaded charge sheet; edit fields if needed and use
-   Reset to original to restore the loaded record.
-2. Select **Version 1** (one model for all participants) or
-   **Version 2** (seven distinct models) and review the configured
-   assignments.
-3. Choose **Convene the Tribunal**. The actual edited charge sheet is
-   submitted to `POST /api/runs`; the synchronous response returns
-   the completed mock run.
-4. Review four independent advocate cards grouped by defense and
-   prosecution. Fact-ID buttons reveal the corresponding fact from
-   the submitted run snapshot.
-5. Review three equally prominent, independent judge panels. Verdicts
-   are never aggregated, counted, ranked or merged.
-6. Read the human-judgment section; any reflection note is browser-only
-   and not persisted.
-7. Open **Run history** to reload earlier runs with their original
-   charge-sheet snapshots, outputs and failure states.
-
-## API Endpoints
-
-- `GET /` — Tribunal frontend
-- `GET /styles.css` — frontend stylesheet
-- `GET /app.js` — frontend script
-- `GET /health`
-- `GET /api/cases`
-- `GET /api/cases/{case_id}`
-- `GET /api/tribunal-config` — supported versions and resolved
-  server-side model assignments
-- `POST /api/runs` with `{"case_id": "TRB-JS-001"}` for the
-  preloaded case, or with a validated `{"charge_sheet": {...}}`
-  submission; optional `"version"` is `"version_1"` (default) or
-  `"version_2"`
-- `GET /api/runs`
-- `GET /api/runs/{run_id}`
-
-`POST /api/runs` executes the mock workflow synchronously and returns
-the persisted run record. If any advocate fails or produces invalid
-output, judges do not run and the run is marked `failed`. If a judge
-fails, successful judge outputs remain visible and the run is marked
-`incomplete`. Verdicts are never aggregated, ranked or merged.
-
-## Render Deployment (Task 006)
-
-`render.yaml` is a Render Blueprint for one free Python web service:
-
-- Runtime: Python `3.10.13` (`PYTHON_VERSION`).
-- Build command: `pip install -r requirements.txt`.
-- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`.
-- Health check path: `/health`.
-- Plan: `free`.
-- Live mode is configured server-side with `TRIBUNAL_LLM_MODE=openrouter`
-  and the official `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`.
-- Private assets are extracted at startup into `assets/private` from the
-  Render secret file path configured by `TRIBUNAL_ASSET_ARCHIVE_FILE`
-  (`/etc/secrets/tribunal-assets.zip.b64` in `render.yaml`).
-- `render.yaml` pins the exact model assignments and reliability settings
-  from the successful genuine live evaluations recorded in
-  `docs/LIVE_EVALUATION.md`:
-  - Version 1: `deepseek/deepseek-v4.1-flash` for all seven participants.
-  - Version 2: Jon Snow `deepseek/deepseek-v4.1-flash`;
-    Tyrion Lannister `qwen/qwen3.7-flash`;
-    Daenerys Targaryen `google/gemma-4-31b-it`;
-    Grey Worm `nvidia/nemotron-3.5-lightning`;
-    Judge A `openai/gpt-oss-20b`;
-    Judge B `mistralai/mistral-small-3.2-24b-instruct`;
-    Judge C `z-ai/glm-5.3-flash`.
-  - `TRIBUNAL_LLM_TIMEOUT=180`, `TRIBUNAL_LLM_MAX_RETRIES=1`,
-    `TRIBUNAL_LLM_MAX_CONCURRENCY=1`,
-    `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=900`,
-    `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS=8192`,
-    `TRIBUNAL_API_MAX_CONCURRENT_RUNS=1` and
-    `TRIBUNAL_API_MAX_QUEUED_RUNS=0`.
-
-### Exact Render Setup
-
-1. Push the repository (without `.env`, private assets or generated
-   databases) and create a Render Blueprint from `render.yaml`, or create
-   a single Python web service manually with the build command, start
-   command, `/health` health check and free plan shown above. Use the
-   same `PYTHON_VERSION=3.10.13` setting.
-
-2. In the Render Dashboard for the service, open **Environment** and set
-   the two secret environment variables listed with `sync: false`:
-   - `OPENROUTER_API_KEY`: your OpenRouter API key.
-   - `TRIBUNAL_LIVE_ACCESS_TOKEN`: a high-entropy shared access token
-     required by the `X-Tribunal-Live-Access` header for live run
-     creation. Users enter this token in the frontend live-mode field;
-     it is never embedded in frontend source code.
-
-   Do not put either value in `render.yaml`, `.env.example` or Git.
-   The verified model assignments, timeout, retry, concurrency, total
-   time budget, completion-token and deliberation-capacity settings are
-   already pinned in `render.yaml`; change them only deliberately after
-   re-verification.
-
-3. On a trusted local machine with the private assets present, create
-   the base64 archive without adding it to Git:
-
-   ```bash
-   cd assets/private
-   zip -r ../tribunal-assets.zip .
-   cd ..
-   base64 -w0 tribunal-assets.zip > tribunal-assets.zip.b64
-   rm tribunal-assets.zip
-   ```
-
-   The ZIP must contain the `cases/`, `advocates/`, `judges/` and
-   `formats/` JSON assets at its root. Never commit the ZIP or base64
-   file; `.gitignore` excludes private assets, `*.zip` and `*.b64`.
-
-4. In the Render Dashboard, open **Environment** → **Secret Files**,
-   add a secret file named `tribunal-assets.zip.b64`, and paste the
-   contents of `tribunal-assets.zip.b64`. Render mounts it read-only at
-   `/etc/secrets/tribunal-assets.zip.b64`, matching
-   `TRIBUNAL_ASSET_ARCHIVE_FILE`.
-
-   Startup provisioning enforces these limits: base64 secret file at most
-   5,000,000 bytes, decoded ZIP at most 3,000,000 bytes, at most 100
-   entries, at most 500,000 uncompressed bytes per entry, at most
-   2,000,000 total uncompressed bytes, only regular JSON assets under the
-   allowed asset directories, no traversal/absolute/duplicate/symlink/
-   encrypted entries, and exactly four advocates, three judges, one
-   charge sheet and both formats for each case. The archive is validated
-   into a temporary staging directory, validated through the normal
-   `AssetLoader`/Pydantic schemas, then atomically installed into
-   `TRIBUNAL_ASSET_DIR`. Provisioning failure aborts application startup
-   without partially replacing existing assets. If installing the new
-   assets fails, the previous target is restored. If that restoration
-   also fails, the previous assets are kept in the hidden backup
-   directory beside the target rather than deleted, so they remain
-   available for recovery.
-
-5. Deploy the service. Verify `GET /health` returns HTTP 200 and
-   `GET /api/cases` lists the provisioned case. Open the deployed URL,
-   select Version 1 or Version 2, enter the configured
-   `TRIBUNAL_LIVE_ACCESS_TOKEN` when prompted for live execution, and
-   review `/api/tribunal-config` to confirm server-side model assignments.
-
-### Free Hosting Limitations
-
-- **Cold starts:** Render free services can spin down after inactivity,
-  so the first request or run after idling can be slow while the service
-  restarts. Long live deliberations remain bounded by the configured
-  900-second total time budget in `render.yaml` and platform request
-  behavior.
-- **Ephemeral SQLite history:** The free service has no persistent disk.
-  Run history stored in SQLite at `data/tribunal.db` can disappear on
-  restart, redeploy or spin-down. Treat run history as ephemeral.
-- **Provider availability and rate limits:** Live execution depends on
-  OpenRouter and the configured models. Provider outages, HTTP 429 rate
-  limits, timeouts and validation failures remain explicit failures, not
-  verdicts. The shared live access token and single-process rate/capacity
-  limits are coarse deployment protections, not multi-user authentication
-  or distributed rate limiting.
-- **Single worker:** `--workers 1` keeps in-process rate limits, run
-  capacity and observability consistent. The free instance has limited
-  CPU/memory and supports one active deliberation at a time by default.
-
-## Automated Tests
+Run the automated tests with synthetic assets and simulated provider
+responses:
 
 ```bash
 .venv/bin/pytest
 ```
 
-Tests use independently authored synthetic assets and temporary
-databases, so they run from a fresh public clone without private
-course assets or API credentials. Task 004 verification passed 81
-tests, including the same suite without private assets present.
-Task 005 added simulated live OpenRouter tests (HTTPX
-`MockTransport`) and the full suite passed with 113 tests.
-Task 005B and Task 005C added endpoint security, explicit run-scoped
-observability, a complete-deliberation deadline, provider response
-and usage validation, server-side model configuration, both Tribunal
-versions, deliberation capacity limits, actual request-size
-enforcement and configuration hardening. Task 005D added bounded
-same-model validation recovery with correction observability and
-strengthened prompts. Task 006 added secure Render deployment
-configuration and private asset provisioning tests using synthetic
-archives only. Task 006B pinned the verified live model assignments and
-reliability settings in `render.yaml`, added deployment configuration
-regression tests and hardened provisioning backup restoration on failed
-installs and restores. The full suite passes with 222 tests. No
-deployment or private asset upload occurred during Tasks 006 or 006B.
+Task 007 verification on 29 December 2026: **230 passed** (two pre-existing
+dependency deprecation warnings). Python compilation, JavaScript syntax and
+`git diff --check` passed. No real credentials, private asset transmission,
+real provider calls, commits, pushes or deployments occurred during
+verification.
+
+## Render Deployment
+
+`render.yaml` defines one free Python web service:
+
+- Build: `pip install -r requirements.txt`
+- Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
+- Health check: `/health`
+- Pinned assignments and reliability settings matching the verified local
+  live evaluations.
+- Secret variables `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN`
+  declared with `sync: false`.
+
+Private JSON assets are supplied as a Render secret file containing a
+base64-encoded ZIP archive at `/etc/secrets/tribunal-assets.zip.b64`
+(configured by `TRIBUNAL_ASSET_ARCHIVE_FILE`). Startup validates the
+archive and assets before atomically installing them into
+`TRIBUNAL_ASSET_DIR`; invalid archives fail startup without damaging
+existing assets. See `docs/VERIFICATION.md` and `docs/AUDIT_TRAIL.md` for
+the exact setup steps and provisioning limits.
+
+## Limitations
+
+- **Free hosting:** Render free services can cold-start after inactivity;
+  SQLite run history is ephemeral; the single worker has limited CPU and
+  memory and supports one active deliberation at a time by default.
+- **Provider limits:** Live execution depends on OpenRouter and configured
+  model availability, rate limits and timeouts. Failed provider responses
+  remain explicit failures, never verdicts.
+- **Coarse access protection:** The shared live access token and
+  single-process rate/capacity limits are not multi-user authentication or
+  distributed rate limiting.
+- **Semantic validation:** Validators check structure, allowed values,
+  fact-ID existence, sentence/word heuristics and independence. They do not
+  prove factual grounding, evidence quality or sound philosophical
+  reasoning. Fact-ID existence is structural traceability only.
+- **Human judgment:** The Tribunal is a moral and political deliberation
+  aid, not a criminal-law judgment and not a replacement for human
+  decision-making. Matching verdicts across judges or versions do not imply
+  equivalent reasoning.
 
 ## Documentation
 
-- `SPECIFICATION.md`
-- `AGENTS.md`
-- `docs/DESIGN.md`
-- `docs/AUDIT_TRAIL.md`
-- `docs/VERIFICATION.md`
-
-Manual browser verification steps and remaining limitations are
-recorded in `docs/VERIFICATION.md`.
+- [SPECIFICATION.md](SPECIFICATION.md) — project specification and
+  requirements.
+- [AGENTS.md](AGENTS.md) — agent context, invariants and current state.
+- [docs/DESIGN.md](docs/DESIGN.md) — architecture and implementation
+  design.
+- [docs/AUDIT_TRAIL.md](docs/AUDIT_TRAIL.md) — full development and
+  verification history.
+- [docs/VERIFICATION.md](docs/VERIFICATION.md) — commands, actual results
+  and verification coverage.
+- [docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) — genuine local live
+  evaluation results and limitations.

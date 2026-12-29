@@ -14,6 +14,7 @@ from app.llm_client import (
     LLMClientError,
     LLMMalformedOutputError,
     LLMRequest,
+    LLMTruncatedOutputError,
     UnsupportedExecutionModeError,
 )
 from app.model_assignments import (
@@ -480,6 +481,32 @@ class TribunalOrchestrator:
                     return outcome
                 correction_attempts, messages = outcome
                 continue
+            except LLMTruncatedOutputError as exc:
+                sample = self._observation_for(agent_id, run_id)
+                samples.append(sample)
+                last_error = sanitize_error(
+                    f"provider response truncated: {exc}"
+                )
+                outcome = self._handle_recoverable_validation_failure(
+                    agent_id=agent_id,
+                    role=role,
+                    base_messages=base_messages,
+                    run_id=run_id,
+                    model=model,
+                    deadline=deadline,
+                    feedback=sanitize_error(
+                        f"{exc}. Return a fresh, complete and concise JSON "
+                        "response from scratch; do not rely on or continue "
+                        "the truncated previous response."
+                    ),
+                    correction_attempts=correction_attempts,
+                    samples=samples,
+                    last_error=last_error,
+                )
+                if isinstance(outcome, _ExecutionOutcome):
+                    return outcome
+                correction_attempts, messages = outcome
+                continue
             except LLMClientError as exc:
                 samples.append(self._observation_for(agent_id, run_id))
                 error = sanitize_error(f"execution failed: {exc}")
@@ -651,6 +678,10 @@ class TribunalOrchestrator:
                 if failure_category is not None
                 else samples[-1].failure_category
             )
+        finish_reason = None
+        for sample in samples:
+            if sample.finish_reason is not None:
+                finish_reason = sample.finish_reason
         return LLMObservation(
             agent_id=agent_id,
             run_id=run_id,
@@ -672,6 +703,7 @@ class TribunalOrchestrator:
                 [sample.total_tokens for sample in samples]
             ),
             cost=self._sum_optional([sample.cost for sample in samples]),
+            finish_reason=finish_reason,
             failure_category=final_failure_category,
         )
 

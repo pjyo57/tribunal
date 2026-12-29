@@ -60,6 +60,18 @@ class LLMResponseError(LLMClientError):
     pass
 
 
+class LLMIncompleteResponseError(LLMResponseError):
+    """Provider returned a response that did not finish normally."""
+
+    def __init__(self, message: str, finish_reason: str | None = None) -> None:
+        super().__init__(message)
+        self.finish_reason = finish_reason
+
+
+class LLMTruncatedOutputError(LLMIncompleteResponseError):
+    """Provider stopped because the configured token limit was reached."""
+
+
 class LLMMalformedOutputError(LLMResponseError):
     """Provider returned a response whose model output could not be used."""
 
@@ -150,6 +162,10 @@ def failure_category_for_error(exc: BaseException) -> str:
         return "server_error"
     if isinstance(exc, LLMExecutionBudgetExceeded):
         return "time_budget_exceeded"
+    if isinstance(exc, LLMTruncatedOutputError):
+        return "truncated_response"
+    if isinstance(exc, LLMIncompleteResponseError):
+        return "incomplete_response"
     if isinstance(exc, LLMResponseError):
         return "malformed_response"
     if isinstance(exc, LLMClientError):
@@ -484,6 +500,29 @@ def _as_float(value: Any) -> float | None:
     return number
 
 
+_FINISH_REASON_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+
+
+def sanitize_finish_reason(value: Any) -> str | None:
+    """Return a safe, bounded provider finish reason for observability."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if not normalized:
+        return None
+    if not _FINISH_REASON_PATTERN.match(normalized):
+        return "unknown"
+    return normalized
+
+
+@dataclass(frozen=True)
+class _ParsedProviderResponse:
+    content: str | None
+    usage: dict[str, Any] | None
+    actual_model: str | None
+    finish_reason: str | None
+
+
 class OpenRouterLLMClient(LLMClient):
     """Asynchronous OpenRouter client.
 
@@ -569,6 +608,7 @@ class OpenRouterLLMClient(LLMClient):
                     requested_model=requested_model,
                     actual_model=actual_model,
                     usage=usage,
+                    finish_reason=state.get("finish_reason"),
                 )
                 observation.attempts = attempts
                 observation.latency_seconds = time.monotonic() - started
@@ -585,6 +625,7 @@ class OpenRouterLLMClient(LLMClient):
                 requested_model=requested_model,
                 actual_model=state.get("actual_model"),
                 usage=state.get("usage"),
+                finish_reason=state.get("finish_reason"),
             )
             self._record_observation(observation, run_id)
             raise
@@ -596,10 +637,14 @@ class OpenRouterLLMClient(LLMClient):
         requested_model: str,
         actual_model: Any,
         usage: Any,
+        finish_reason: Any = None,
     ) -> None:
         if isinstance(actual_model, str) and actual_model:
             observation.actual_model = actual_model
             observation.model_mismatch = actual_model != requested_model
+        sanitized_finish_reason = sanitize_finish_reason(finish_reason)
+        if sanitized_finish_reason is not None:
+            observation.finish_reason = sanitized_finish_reason
         if isinstance(usage, dict):
             if usage.get("prompt_tokens") is not None:
                 observation.prompt_tokens = usage["prompt_tokens"]
@@ -688,9 +733,26 @@ class OpenRouterLLMClient(LLMClient):
                 continue
             if status in _RETRYABLE_REDIRECT_STATUS or not (200 <= status < 300):
                 raise self._http_status_error(status)
-            text, usage, actual_model = self._parse_response(response)
+            parsed = self._parse_response(response)
+            usage = parsed.usage
+            actual_model = parsed.actual_model
             state["usage"] = usage
             state["actual_model"] = actual_model
+            state["finish_reason"] = parsed.finish_reason
+            if parsed.finish_reason != "stop":
+                if parsed.finish_reason == "length":
+                    raise LLMTruncatedOutputError(
+                        "provider response was truncated by the token limit "
+                        "(finish_reason=length)",
+                        finish_reason=parsed.finish_reason,
+                    )
+                reason = parsed.finish_reason or "missing"
+                raise LLMIncompleteResponseError(
+                    "provider response is incomplete: finish_reason must be "
+                    f"'stop' (received {reason})",
+                    finish_reason=parsed.finish_reason,
+                )
+            text = parsed.content or ""
             # The completion must be structured JSON; malformed output is
             # an explicit failure, never a silent mock fallback.
             extract_json_payload(text)
@@ -747,7 +809,7 @@ class OpenRouterLLMClient(LLMClient):
 
     def _parse_response(
         self, response: httpx.Response
-    ) -> tuple[str, dict[str, Any] | None, str | None]:
+    ) -> _ParsedProviderResponse:
         try:
             payload = response.json()
         except ValueError:
@@ -761,24 +823,7 @@ class OpenRouterLLMClient(LLMClient):
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise LLMResponseError("provider response has no chat choices")
-        if choices[0].get("finish_reason") != "stop":
-            raise LLMResponseError(
-                "provider response is incomplete: finish_reason must be 'stop'"
-            )
-        message = choices[0].get("message")
-        if not isinstance(message, dict):
-            raise LLMResponseError("provider response has no message")
-        content = message.get("content")
-        if isinstance(content, list):
-            parts = []
-            for part in content:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
-                    parts.append(part["text"])
-            content = "".join(parts)
-        if not isinstance(content, str) or not content.strip():
-            raise LLMMalformedOutputError(
-                "provider response has empty message content"
-            )
+        finish_reason = sanitize_finish_reason(choices[0].get("finish_reason"))
         usage_raw = payload.get("usage")
         usage: dict[str, Any] | None = None
         if isinstance(usage_raw, dict):
@@ -792,7 +837,35 @@ class OpenRouterLLMClient(LLMClient):
         if not isinstance(actual_model, str) or not actual_model:
             # Unknown actual model metadata stays unknown (null).
             actual_model = None
-        return content, usage, actual_model
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            if finish_reason == "stop":
+                raise LLMResponseError("provider response has no message")
+            return _ParsedProviderResponse(
+                content=None,
+                usage=usage,
+                actual_model=actual_model,
+                finish_reason=finish_reason,
+            )
+        content = message.get("content")
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+            content = "".join(parts)
+        if finish_reason == "stop" and (
+            not isinstance(content, str) or not content.strip()
+        ):
+            raise LLMMalformedOutputError(
+                "provider response has empty message content"
+            )
+        return _ParsedProviderResponse(
+            content=content if isinstance(content, str) else None,
+            usage=usage,
+            actual_model=actual_model,
+            finish_reason=finish_reason,
+        )
 
     def _http_status_error(self, status: int) -> LLMClientError:
         if status in (401, 403):

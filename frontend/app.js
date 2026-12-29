@@ -9,6 +9,7 @@
     busy: false,
     caseLoading: false,
     executionMode: null,
+    executionModeIssue: null,
     liveAccessToken: null,
     activeRun: null,
     runFactMap: new Map(),
@@ -28,11 +29,13 @@
     }
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
-    cacheDom();
-    bindEvents();
-    initialize();
-  });
+  if (typeof document !== "undefined") {
+    document.addEventListener("DOMContentLoaded", () => {
+      cacheDom();
+      bindEvents();
+      initialize();
+    });
+  }
 
   function cacheDom() {
     dom.modeBadge = document.getElementById("mode-badge");
@@ -163,6 +166,52 @@
   function safeText(value) {
     if (value === null || value === undefined) return "";
     return String(value);
+  }
+
+  function normalizeExecutionMode(value) {
+    if (typeof value !== "string") return null;
+    const normalized = value.trim().toLowerCase();
+    return normalized === "mock" || normalized === "live" ? normalized : null;
+  }
+
+  function resolveExecutionMode(health, config) {
+    const healthAvailable = Boolean(health && health.available);
+    const configAvailable = Boolean(config && config.available);
+    const healthMode = healthAvailable
+      ? normalizeExecutionMode(health.value)
+      : null;
+    const configMode = configAvailable
+      ? normalizeExecutionMode(config.value)
+      : null;
+    if (
+      (healthAvailable && healthMode === null) ||
+      (configAvailable && configMode === null)
+    ) {
+      return { mode: null, issue: "unsupported", source: null };
+    }
+    if (healthAvailable && configAvailable) {
+      if (healthMode !== configMode) {
+        return { mode: null, issue: "conflict", source: null };
+      }
+      return { mode: healthMode, issue: null, source: "health" };
+    }
+    if (configAvailable) {
+      return { mode: configMode, issue: null, source: "config" };
+    }
+    if (healthAvailable) {
+      return { mode: healthMode, issue: null, source: "health" };
+    }
+    return { mode: null, issue: "unavailable", source: null };
+  }
+
+  function executionModeIssueMessage(issue) {
+    if (issue === "conflict") {
+      return "The health check and Tribunal configuration reported different execution modes. Runs are disabled until a consistent supported mode is confirmed.";
+    }
+    if (issue === "unsupported") {
+      return "The server reported an unsupported execution mode. Runs are disabled until a supported mode (mock or live) is confirmed.";
+    }
+    return "The execution mode could not be confirmed from the health check or Tribunal configuration. Runs are disabled until a supported mode is confirmed.";
   }
 
   function formatTimestamp(value) {
@@ -330,6 +379,7 @@
     state.activeRun = null;
     state.runFactMap = new Map();
     state.executionMode = null;
+    state.executionModeIssue = null;
     state.tribunalConfig = null;
     state.selectedVersion = "version_1";
     dom.versionOptions.replaceChildren(
@@ -349,14 +399,18 @@
     dom.chargeMeta.textContent = "";
     updateControls();
 
-    let healthError = null;
+    let healthResult = { available: false, value: null };
     try {
       const health = await fetchJson("/health");
-      state.executionMode = health.execution_mode || null;
-    } catch (error) {
-      healthError = error;
+      healthResult = {
+        available: true,
+        value: health && health.execution_mode,
+      };
+    } catch (_error) {
+      healthResult = { available: false, value: null };
     }
 
+    let configResult = { available: false, value: null };
     let versionError = null;
     try {
       const tribunalConfig = await fetchJson("/api/tribunal-config");
@@ -367,6 +421,10 @@
       ) {
         throw new RequestError("The server returned no Tribunal versions.");
       }
+      configResult = {
+        available: true,
+        value: tribunalConfig.execution_mode,
+      };
       state.tribunalConfig = tribunalConfig;
       const allowed = tribunalConfig.versions.map((item) => item.version);
       state.selectedVersion = allowed.includes(tribunalConfig.default_version)
@@ -375,6 +433,9 @@
     } catch (error) {
       versionError = error;
     }
+    const resolvedMode = resolveExecutionMode(healthResult, configResult);
+    state.executionMode = resolvedMode.mode;
+    state.executionModeIssue = resolvedMode.issue;
     renderVersionDisplay();
     updateModeDisplay();
 
@@ -396,10 +457,10 @@
         );
       }
       dom.caseSelect.value = cases[0].case_id;
-      if (healthError) {
-        showBanner("warning", "Service status unavailable", {
-          paragraphs: [healthError.message],
-          actions: [{ label: "Retry status", onClick: initialize }],
+      if (state.executionModeIssue) {
+        showBanner("warning", "Execution mode unavailable", {
+          paragraphs: [executionModeIssueMessage(state.executionModeIssue)],
+          actions: [{ label: "Retry", onClick: initialize }],
         });
       } else if (versionError) {
         showBanner("warning", "Tribunal configuration unavailable", {
@@ -508,16 +569,28 @@
   }
 
   function updateModeDisplay() {
-    if (!state.executionMode) {
-      dom.modeBadge.hidden = true;
-      dom.modeNote.hidden = true;
-      dom.modeNote.textContent = "";
+    const mode = normalizeExecutionMode(state.executionMode);
+    if (!mode) {
+      if (dom.liveAccessTokenBox) {
+        dom.liveAccessTokenBox.hidden = true;
+      }
+      if (state.executionModeIssue) {
+        dom.modeBadge.hidden = false;
+        dom.modeBadge.textContent = "Execution mode: unknown";
+        dom.modeNote.hidden = false;
+        dom.modeNote.textContent = executionModeIssueMessage(
+          state.executionModeIssue
+        );
+      } else {
+        dom.modeBadge.hidden = true;
+        dom.modeNote.hidden = true;
+        dom.modeNote.textContent = "";
+      }
       return;
     }
-    const mode = safeText(state.executionMode);
     dom.modeBadge.hidden = false;
     dom.modeBadge.textContent = `Execution mode: ${mode}`;
-    if (mode.toLowerCase() === "mock") {
+    if (mode === "mock") {
       dom.modeNote.hidden = false;
       dom.modeNote.textContent =
         "Mock mode is active. The seven agents return deterministic test fixtures, not genuine AI judgments. Every result is labeled accordingly.";
@@ -527,12 +600,12 @@
         "Live OpenRouter mode is active. Outputs come from the configured model; failed requests are shown as failures, never replaced by mock fixtures.";
     }
     if (dom.liveAccessTokenBox) {
-      dom.liveAccessTokenBox.hidden = mode.toLowerCase() !== "live";
+      dom.liveAccessTokenBox.hidden = mode !== "live";
     }
   }
 
   function liveAccessTokenHeader() {
-    if (state.executionMode !== "live") return {};
+    if (normalizeExecutionMode(state.executionMode) !== "live") return {};
     if (!state.liveAccessToken) return null;
     return { "X-Tribunal-Live-Access": state.liveAccessToken };
   }
@@ -558,8 +631,9 @@
       : "Edit charge sheet";
     dom.editChargeButton.setAttribute("aria-pressed", String(state.editing));
 
+    const mode = normalizeExecutionMode(state.executionMode);
     dom.resetChargeButton.disabled = locked || !hasCase;
-    dom.conveneButton.disabled = locked || !hasCase;
+    dom.conveneButton.disabled = locked || !hasCase || !mode;
     dom.conveneButton.textContent = state.busy
       ? "Convening the Tribunal…"
       : "Convene the Tribunal";
@@ -575,11 +649,15 @@
       dom.conveneHint.textContent = "Preparing the case record…";
     } else if (state.busy) {
       dom.conveneHint.textContent = "Running the seven-agent workflow…";
-    } else if (state.executionMode === "mock") {
+    } else if (!mode) {
+      dom.conveneHint.textContent =
+        "Execution mode unavailable: runs are disabled until a supported mode is confirmed.";
+    } else if (mode === "mock") {
       dom.conveneHint.textContent =
         "Mock mode runs all seven agents with deterministic fixtures.";
     } else {
-      dom.conveneHint.textContent = "The run executes synchronously and returns a complete record.";
+      dom.conveneHint.textContent =
+        "Live OpenRouter mode runs all seven agents with the configured models.";
     }
   }
 
@@ -1097,7 +1175,17 @@
 
   async function handleConvene() {
     if (state.busy || state.caseLoading || !state.currentCase) return;
-    if (state.executionMode === "live" && !state.liveAccessToken) {
+    const mode = normalizeExecutionMode(state.executionMode);
+    if (!mode) {
+      showBanner("warning", "Execution mode unavailable", {
+        paragraphs: [
+          executionModeIssueMessage(state.executionModeIssue || "unavailable"),
+        ],
+        actions: [{ label: "Retry", onClick: initialize }],
+      });
+      return;
+    }
+    if (mode === "live" && !state.liveAccessToken) {
       showBanner("warning", "Live access token required", {
         paragraphs: [
           "Live mode requires an access token. Enter the token in the live access token field above, then try again.",
@@ -1116,7 +1204,7 @@
     setBusy(true);
     dom.resultsSection.hidden = true;
     dom.loadingModeNote.textContent =
-      (state.executionMode === "mock"
+      (mode === "mock"
         ? "Mock mode is active: outputs will be deterministic test fixtures, not genuine AI judgments. "
         : "Live OpenRouter mode is active: outputs come from the configured models; failed requests are shown as failures. ") +
       `Selected version: ${versionLabel(state.selectedVersion)}.`;
@@ -2156,5 +2244,13 @@
     } catch (error) {
       renderHistoryError(error);
     }
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      normalizeExecutionMode,
+      resolveExecutionMode,
+      executionModeIssueMessage,
+    };
   }
 })();

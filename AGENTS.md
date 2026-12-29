@@ -207,32 +207,53 @@ Completed:
   synthetic assets only; Python compilation, JavaScript syntax and Git
   diff checks passed. No real credentials, `.env` reads, private asset
   uploads, external API calls, deployment, commit or push occurred.
+- Task 007 implemented the deployed reliability corrections without
+  changing model assignments, strict validators, participant
+  independence, authentication, stage barriers or execution limits:
+  the frontend falls back to the validated `execution_mode` from
+  `/api/tribunal-config` when `/health` is unavailable, accepts only
+  `mock` and `live`, handles conflicting or unknown modes safely by
+  disabling runs and hiding the token field, and keeps live token
+  authentication unchanged. Provider observability now records a
+  sanitized `finish_reason`; token-limit truncation
+  (`finish_reason=length`) uses bounded same-model validation recovery
+  (maximum two corrections) with a fresh complete concise JSON request,
+  preserves available usage/cost metadata on failed attempts, and never
+  accepts truncated fragments. Other incomplete responses and
+  content-filter/safety terminations are not retried as controls.
+  README.md was reorganized into a concise final project README with the
+  public deployment URL, architecture, both versions, local live
+  evaluation results, honest deployed evaluation status, setup, testing,
+  deployment and limitations.
+- Task 007 automated tests executed: 230 passed, including regression
+  tests for frontend health fallback, conflicting and unknown modes,
+  sanitized finish reasons, length-truncation recovery, exhausted
+  recovery, content-filter non-retry and preserved observability
+  metadata; Python compilation, JavaScript syntax and `git diff --check`
+  passed. No real credentials, `.env` reads, private asset transmission,
+  real provider calls, deployment, commit or push occurred.
 
 Pending:
 
-- Human review of Task 005B, Task 005C, Task 005D, Task 006 and Task 006B
-  working-tree changes and approval to commit.
+- Human review of Task 005B, Task 005C, Task 005D, Task 006, Task 006B and
+  Task 007 working-tree changes and approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
   this environment; checklist is in `docs/VERIFICATION.md`).
-- Genuine live model execution with real OpenRouter
-  credentials; remains unverified. Observed live validation
-  failures motivated Task 005D, but genuine live re-execution
-  after recovery changes remains pending independent human
-  verification.
-- Public deployment to Render using the Task 006 configuration,
-  secret environment variables and uploaded private asset secret file;
-  independent human verification of the deployed service remains
-  pending.
+- Redeployment of the Task 007 reliability corrections to Render and
+  genuine live re-execution of both Tribunal versions by a human;
+  successful deployed deliberations remain unverified.
+- Independent human verification of the deployed service continues to
+  remain pending.
 
 ## Current Development Goal
 
-Review and verify Task 006/006B secure Render deployment preparation
-and verified live configuration together with the previously completed
-Task 005B/005C/005D live hardening, bounded recovery, both Tribunal
-versions, documentation and tests before public deployment. Genuine live
-re-execution after recovery and the deployed environment remain pending
-independent human verification.
+Review and verify the Task 007 reliability corrections and final project
+documentation together with the previously completed Task 005B/005C/005D
+live hardening, bounded recovery, both Tribunal versions, secure Render
+deployment preparation and tests. Redeployment and genuine live
+re-execution of the deployed environment remain pending independent human
+verification.
 
 ## Task 003 — Backend Implementation
 
@@ -309,3 +330,42 @@ verify exact deployment values, resolved configuration, secret
 declarations and simulated backup recovery failures. The deliberation
 workflow was not modified. No real credentials, `.env` reads, private
 asset uploads, external API calls, deployment, commit or push occurred.
+
+
+## Task 007 — Final Deployment Reliability and Documentation
+
+Task 007 instructions:
+docs/agent_tasks/007_final_reliability_and_documentation.md
+
+Task 007 addresses two observed deployed issues without changing the seven
+verified model assignments, strict validators, participant independence,
+authentication, advocate-before-judge stage barrier or execution limits.
+The frontend now resolves the execution mode from `/health` with a safe
+fallback to the validated `execution_mode` from `/api/tribunal-config`
+when `/health` is unavailable. Only `mock` and `live` are accepted;
+conflicting or unknown modes are handled explicitly, the live token field
+is shown only in live mode and hidden in mock or unknown mode, and run
+submission is disabled when the mode is unknown. Backend token
+authentication is unchanged.
+
+Provider observability records a sanitized `finish_reason`. Token-limit
+truncation (`finish_reason=length`) now uses the existing bounded
+same-model validation recovery (maximum two corrections) with a fresh,
+complete and concise JSON correction request. Truncated content is never
+accepted or concatenated, available usage/cost metadata for failed
+attempts is preserved without inventing missing values, and
+content-filter or safety-related or other incomplete responses are not
+retried as validation corrections.
+
+README.md was reorganized into a concise final project README with the
+public deployment URL, objective and course context, both versions,
+architecture, reliability safeguards, actual local live evaluation
+comparison, honest deployed evaluation status, live access token
+instructions, setup/testing/deployment instructions and limitations.
+Detailed development history remains in `docs/AUDIT_TRAIL.md`.
+
+Task 007 verification: 230 automated tests passed; Python compilation,
+JavaScript syntax and `git diff --check` passed. No real credentials, `.env`
+reads, private asset transmission, real provider calls, commit, push or
+deployment occurred. Successful deployed live deliberations remain
+unverified pending redeployment and human verification.

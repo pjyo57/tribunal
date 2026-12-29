@@ -1270,3 +1270,120 @@ tests (222 total):
   hidden backup directory beside the target for manual recovery; startup
   fails closed and the failure is surfaced as a sanitized provisioning
   error.
+
+
+## Task 007 — Final Reliability and Documentation
+
+Date: 2026-12-29
+
+### Requirements Addressed
+
+- Frontend falls back to the validated `execution_mode` from
+  `/api/tribunal-config` when `/health` is unavailable/blocked; accepts
+  only `mock` and `live`; handles conflicting and unknown modes
+  explicitly by disabling runs and hiding the live token field; shows
+  the token field in live mode; preserves backend token authentication.
+- Provider observability records a sanitized `finish_reason`.
+- Token-limit truncation (`finish_reason=length`) is distinguished from
+  other incomplete provider responses and uses the existing bounded
+  same-model validation recovery (maximum two corrections) with a fresh,
+  complete and concise JSON correction request.
+- Truncated fragments are never accepted or concatenated; content-filter
+  or safety-related and other incomplete responses are not retried as
+  validation corrections.
+- Available usage/cost metadata on failed attempts is preserved without
+  inventing missing values; deadline, concurrency, retry limits, strict
+  validators, independence, stage barriers, model assignments, both
+  versions and authentication remain unchanged.
+- README.md was reorganized into a concise final project README; design,
+  verification, evaluation, audit and agent-context documents were
+  updated.
+
+### Files Changed
+
+- `app/llm_client.py`
+- `app/orchestrator.py`
+- `app/prompts.py`
+- `app/schemas.py`
+- `frontend/app.js`
+- `tests/test_frontend.py`
+- `tests/test_live_integration_hardening.py`
+- `tests/test_validation_recovery.py`
+- `README.md`
+- `AGENTS.md`
+- `docs/DESIGN.md`
+- `docs/AUDIT_TRAIL.md`
+- `docs/VERIFICATION.md`
+- `docs/LIVE_EVALUATION.md`
+
+### Tests Added or Updated
+
+- Frontend regression tests for blocked `/health` with valid
+  `/api/tribunal-config` fallback (live and mock), conflicting modes,
+  unknown/unsupported modes, both sources unavailable and explicit issue
+  messages, plus source checks for token visibility and submission
+  guards. The behavioral tests use Node if available.
+- Updated truncated-response client test for `finish_reason=length`
+  classification and metadata.
+- New synthetic regression tests for length-truncation recovery with the
+  same assigned model in both versions, fresh complete concise correction
+  requests without truncated content replay, exhausted recovery with
+  preserved metadata and stage barrier, content-filter non-retry with
+  preserved usage/cost metadata, other incomplete finish-reason
+  distinction, and sanitized finish-reason persistence without secret
+  leakage.
+
+### Verification Commands and Actual Results
+
+1. Full automated test suite:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   230 passed, 2 warnings in 10.21s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry import and
+   Starlette TestClient/httpx compatibility).
+
+2. Python compilation, JavaScript syntax and Git whitespace checks:
+
+   ```bash
+   .venv/bin/python -m compileall -q app tests scripts
+   node --check frontend/app.js
+   git diff --check
+   ```
+
+   Actual result: all commands exited successfully with no output.
+
+3. Targeted regression run before the full suite:
+
+   ```bash
+   .venv/bin/pytest -q tests/test_validation_recovery.py \
+     tests/test_live_integration_hardening.py \
+     tests/test_frontend.py tests/test_openrouter_client.py
+   ```
+
+   Actual result: `60 passed, 2 warnings in 3.94s`.
+
+### Distinctions and Remaining Limitations
+
+- All verification used synthetic assets and simulated HTTP responses.
+  No real `.env` values or credentials were read, no private assets were
+  transmitted, no real provider API calls were made, and no commit, push
+  or deployment occurred.
+- Successful deployed live deliberations remain unverified. The observed
+  deployed failures motivated Task 007, but redeployment and genuine
+  human re-execution of both versions on Render are still required.
+- The exact finish reasons of the earlier deployed failed runs were not
+  recorded; token-limit truncation was suspected but not confirmed.
+- Manual browser visual verification remains pending; browser automation
+  was unavailable. Frontend mode logic was verified with Node unit tests
+  and source-level integration assertions.
+- Structural validation still does not prove semantic factual grounding
+  or philosophical reasoning quality.

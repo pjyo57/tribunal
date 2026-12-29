@@ -100,3 +100,31 @@ approximately USD 0.033641.
 - Provider-reported usage may be incomplete in failed runs.
 - Matching verdicts do not imply equivalent reasoning.
 - The final moral judgment remains with the human user.
+
+## Deployed evaluation status (29 December 2026)
+
+The application was deployed to Render at
+`https://tribunal-a6sz.onrender.com`. Public health, case and
+configuration endpoints were verified. Successful live deliberations in
+the deployed environment have **not** been verified.
+
+Two deployed runs exposed provider failures:
+
+- Version 1, run `c052a761-800a-4582-bc2e-7b22c672effb`: four advocates
+  and two judges validated. Judge C failed because `finish_reason` was
+  not `stop`. Run status: `incomplete`.
+- Version 2, run `d400e103-4942-4f96-95f1-544eef9d4419`: three advocates
+  validated. Grey Worm failed because `finish_reason` was not `stop`.
+  Judges were correctly not convened. Run status: `failed`.
+
+The exact provider finish reasons were not recorded in those deployed
+runs, so token-limit truncation is suspected but not confirmed.
+
+Task 007 adds sanitized `finish_reason` observability, bounded same-model
+recovery specifically for `finish_reason=length`, explicit non-retry of
+content-filter/safety termination, and a frontend execution-mode fallback
+to `/api/tribunal-config` when `/health` is blocked. Model assignments,
+validators, independence, authentication, stage barriers and execution
+limits are unchanged. The deployed service must be redeployed and both
+versions genuinely re-executed by a human before claiming successful
+deployed deliberations.

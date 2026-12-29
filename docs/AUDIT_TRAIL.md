@@ -1207,3 +1207,108 @@ or external services.
 - If restoration of a previous asset backup fails, the backup remains on
   disk beside the target for manual recovery; the error is surfaced and
   startup still fails closed.
+
+
+## Task 007 — Final deployment reliability and documentation (2026-12-29)
+
+### Intent
+
+Resolve two observed deployed reliability issues without changing the
+verified model assignments or deliberation invariants, and finalize the
+project README and supporting documentation.
+
+### Context and Specification
+
+Task 007 instructions are in
+`docs/agent_tasks/007_final_reliability_and_documentation.md`. Baseline
+was commit `0d4f0fe` with 222 passed tests and a Render deployment at
+`https://tribunal-a6sz.onrender.com`.
+
+Observed deployed issues:
+
+- A browser blocked `GET /health`, leaving the frontend execution mode
+  unknown and the live access token field hidden even though
+  `/api/tribunal-config` was available.
+- Deployed runs failed with `finish_reason` not equal to `stop`
+  (Version 1 Judge C, Version 2 Grey Worm). Exact finish reasons had not
+  been recorded; token-limit truncation was suspected but unconfirmed.
+
+### Decisions and Assumptions
+
+- Frontend mode resolution accepts only `mock` and `live`. `/health`
+  remains primary; when `/health` is unavailable the validated
+  `execution_mode` from `/api/tribunal-config` is the safe fallback.
+  Conflicting, unsupported or entirely unavailable modes resolve to an
+  explicit unknown state that disables run submission and hides the live
+  token field. Backend token authentication is unchanged.
+- Provider `finish_reason` is sanitized to a bounded token and stored in
+  `LLMObservation.finish_reason` (default null for legacy records).
+- Incomplete provider responses are classified: `length` produces
+  `LLMTruncatedOutputError` / `truncated_response`; other incomplete
+  finish reasons produce `LLMIncompleteResponseError` /
+  `incomplete_response`; other provider response failures remain
+  `malformed_response`.
+- Only `finish_reason=length` reuses the Task 005D bounded same-model
+  validation-recovery loop (maximum two corrections). Content-filter or
+  safety-related and other incomplete responses are not retried as
+  validation corrections. Truncated content is never accepted,
+  concatenated or replayed.
+- Provider metadata is captured before rejecting an incomplete response so
+  available actual model, usage and cost values remain observable; missing
+  values stay unknown.
+- Correction requests ask for one fresh, complete and concise JSON
+  response while preserving participant independence, stage barriers,
+  deadlines, concurrency and retry limits.
+- README.md is a concise final project document; development history
+  remains in this audit trail and detailed verification in
+  `docs/VERIFICATION.md`.
+
+### Actions
+
+- Updated `app/schemas.py` with optional `finish_reason` observability.
+- Updated `app/llm_client.py` with sanitized finish reasons, distinct
+  incomplete/truncated response exceptions and failure categories,
+  metadata capture before rejection, and finish-reason observability.
+- Updated `app/orchestrator.py` with bounded recovery only for token-limit
+  truncation and cumulative finish-reason observability.
+- Updated `app/prompts.py` correction wording to request a fresh, complete
+  and concise JSON response.
+- Updated `frontend/app.js` with validated execution-mode resolution,
+  `/api/tribunal-config` fallback, explicit conflict/unknown handling,
+  token visibility rules and submission guards; exposed pure resolution
+  helpers for Node-based regression tests.
+- Updated/added tests in `tests/test_frontend.py`,
+  `tests/test_validation_recovery.py` and
+  `tests/test_live_integration_hardening.py`.
+- Rewrote `README.md` and updated `AGENTS.md`, `docs/DESIGN.md`,
+  `docs/LIVE_EVALUATION.md`, `docs/VERIFICATION.md` and this audit trail.
+
+### Verification
+
+- `.venv/bin/pytest -q`: 230 passed, 2 pre-existing dependency
+  deprecation warnings in 10.21s.
+- Targeted regression run (`test_validation_recovery.py`,
+  `test_live_integration_hardening.py`, `test_frontend.py`,
+  `test_openrouter_client.py`): 60 passed, 2 warnings in 3.94s.
+- `.venv/bin/python -m compileall -q app tests scripts`: successful, no
+  output.
+- `node --check frontend/app.js`: successful, no output.
+- `git diff --check`: successful, no output.
+- No real `.env` values or credentials were accessed, no private assets
+  were transmitted, no real provider calls were made, and no commit, push
+  or deployment occurred.
+
+### Remaining Limitations
+
+- Task 007 changes are in the working tree and await human review and
+  approval to commit.
+- The Render service must be redeployed with these changes and both
+  Tribunal versions genuinely re-executed by a human; successful deployed
+  deliberations remain unverified and are not claimed.
+- The earlier deployed failed runs did not record exact finish reasons;
+  token-limit truncation remains suspected rather than confirmed for
+  those runs.
+- Manual browser visual verification remains pending; automated frontend
+  regressions cover mode resolution and source-level guards using Node.
+- Structural validation still does not guarantee semantic factual
+  grounding or philosophical reasoning quality.

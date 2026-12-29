@@ -1073,3 +1073,102 @@ record three cumulative attempts and two correction attempts.
   provide semantic factual-grounding verification.
 - Work-tree changes were not committed or pushed and no deployment was
   performed.
+
+
+## Task 006 — Secure Render Deployment Preparation
+
+Date: 2026-12-29
+
+### Scope Implemented and Verified
+
+- `render.yaml` defines one free Python Render web service with Python
+  3.10.13, `pip install -r requirements.txt`, a single Uvicorn worker on
+  `0.0.0.0:$PORT`, `/health` health check, server-side live mode with the
+  official OpenRouter endpoint, secret asset provisioning path and
+  `sync: false` secret environment variables.
+- `app/provision_assets.py` decodes a base64-encoded Render secret ZIP
+  archive at startup, validates secret/archive/entry/total size limits,
+  entry count, base64 strictness, relative allowed JSON paths, regular
+  file/directory types, compression, encryption flags, duplicates and
+  required layout before extraction, then validates assets through the
+  existing `AssetLoader`/Pydantic schemas in staging and atomically
+  installs into `TRIBUNAL_ASSET_DIR`.
+- `app/config.py` resolves optional `TRIBUNAL_ASSET_ARCHIVE_FILE` and
+  `app/main.py` invokes provisioning at startup when no explicit asset
+  directory/loader override is supplied. The core deliberation workflow,
+  both Tribunal versions, strict validators, bounded recovery,
+  participant independence and live access protection were not changed.
+- `.env.example` documents the provisioning setting and `.gitignore`
+  excludes `*.zip` and `*.b64` in addition to existing `.env`, private
+  asset and database exclusions.
+- `README.md`, `AGENTS.md`, `docs/DESIGN.md`, `docs/VERIFICATION.md` and
+  `docs/AUDIT_TRAIL.md` document exact Render setup, secret file
+  configuration, provisioning limits and free hosting limitations.
+
+### Commands and Actual Results
+
+1. Full automated suite:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   217 passed, 2 warnings in 8.14s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry import and
+   Starlette TestClient/httpx compatibility).
+
+2. Python compilation, JavaScript syntax and Git whitespace checks:
+
+   ```bash
+   .venv/bin/python -m compileall -q app tests scripts
+   node --check frontend/app.js
+   git diff --check
+   ```
+
+   Actual result: all commands exited successfully with no output.
+
+### Automated Coverage Added in Task 006
+
+`tests/test_deployment_provisioning.py` adds 38 tests using independently
+authored synthetic assets and synthetic secret archives only:
+
+- Successful base64 archive decoding (including wrapped base64),
+  validation, installation and clean replacement of an existing target
+  directory.
+- Missing, empty, non-base64, non-ASCII and oversized secret files;
+  oversized decoded archives and invalid ZIP data.
+- Path traversal, absolute paths, backslash/drive/control characters,
+  unusual top-level paths, non-JSON files and unexpected asset layouts.
+- Symlink/device special entries, encrypted ZIP entries and duplicate
+  entries.
+- Per-entry and total uncompressed size limits and entry-count limits.
+- Missing required formats, charge sheet, advocates or judges; invalid
+  JSON content and invalid asset schemas.
+- Existing target left untouched and staging cleanup after failure;
+  unsafe file/symlink provisioning targets.
+- Startup integration through `create_app()` with mock execution, health
+  check, case listing, version configuration and a full seven-agent
+  synthetic run; explicit asset directory override skips provisioning;
+  provisioning failure prevents application startup.
+- `render.yaml` secure free single-worker configuration and `.gitignore`
+  exclusions for secrets, private assets and generated artifacts.
+
+### Limitations and Distinctions
+
+- All verification used synthetic assets, synthetic base64 archives,
+  mock execution and temporary paths. No real `.env` file, credential,
+  private course asset was read or uploaded, no external API call was
+  made, and no Render deployment, commit or push occurred.
+- The Render Blueprint and startup provisioning were not exercised on
+  Render itself; deployment requires a human to configure secret
+  environment variables, upload the private asset secret file and
+  verify the live URL.
+- Render free hosting remains subject to cold starts, ephemeral SQLite
+  run history, limited CPU/memory and single-worker operation; live runs
+  remain subject to OpenRouter availability and rate limits.

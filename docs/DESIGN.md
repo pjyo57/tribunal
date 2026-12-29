@@ -379,6 +379,71 @@ barriers or either Tribunal version.
   exactly one sentence and that the closing should target 80-100 words
   with a maximum of 120. Strict validation remains unchanged.
 
+## Task 006 — Secure Render Deployment Preparation
+
+Task 006 adds deployment preparation without modifying orchestration,
+validators, prompts, persistence, both Tribunal versions, bounded
+recovery or live access protection.
+
+### Render service configuration
+
+`render.yaml` declares one free Python web service:
+
+- `runtime: python` with `PYTHON_VERSION=3.10.13`.
+- `buildCommand: pip install -r requirements.txt`.
+- `startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
+  (single worker; Uvicorn binds to all interfaces and Render's `PORT`).
+- `healthCheckPath: /health` targeting the existing health endpoint.
+- `plan: free`.
+- `TRIBUNAL_LLM_MODE=openrouter`,
+  `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`,
+  `TRIBUNAL_ASSET_DIR=assets/private`,
+  `TRIBUNAL_ASSET_ARCHIVE_FILE=/etc/secrets/tribunal-assets.zip.b64` and
+  `TRIBUNAL_DB_PATH=data/tribunal.db`.
+- `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN` are declared with
+  `sync: false`; their values are entered in the Render Dashboard and
+  never committed.
+
+### Secure private asset provisioning
+
+`app/provision_assets.py` runs during application construction when
+`TRIBUNAL_ASSET_ARCHIVE_FILE` is configured and no explicit `asset_dir`
+or `asset_loader` override is supplied. The path points to a Render
+secret file containing a base64-encoded ZIP archive.
+
+Provisioning is bounded and fail-closed:
+
+- Secret file size (5,000,000 bytes), decoded archive size (3,000,000
+  bytes), entry count (100), per-entry uncompressed size (500,000 bytes)
+  and total uncompressed size (2,000,000 bytes) are limited.
+- Base64 must decode strictly; malformed, empty or non-text files fail.
+- ZIP entries must be regular files or directories with only stored or
+  deflated compression. Encrypted entries, symlinks, devices and other
+  special file types are rejected.
+- Entry names must be relative POSIX paths without traversal, absolute
+  paths, backslashes, drive prefixes, empty/dot segments or control
+  characters. Only JSON assets under `cases/<case>/charge_sheet.json`,
+  `advocates/<case>/<agent>.json`, `judges/<case>/<agent>.json` and the
+  two `formats/` assets are accepted. Duplicate entries are rejected.
+- Required asset layout is checked before extraction: at least one case
+  with its charge sheet, exactly four advocates, exactly three judges and
+  both output-format assets, with no profiles for unknown cases. Every
+  entry must parse as UTF-8 JSON.
+- Validated bytes are written only to a temporary staging directory
+  beside the target, then validated with the existing `AssetLoader` and
+  strict Pydantic schemas. On success the target directory is replaced
+  atomically (with restore on rename failure); on any failure the staging
+  directory is removed and the existing target is left untouched.
+- Provisioning errors raise `AssetProvisioningError` (a subclass of
+  `AssetConfigurationError`) and abort application startup with sanitized
+  messages. Local development without `TRIBUNAL_ASSET_ARCHIVE_FILE`
+  continues to load `TRIBUNAL_ASSET_DIR` directly.
+
+`.gitignore` excludes private assets, `.env` files, local databases,
+`*.zip` and `*.b64`. `README.md` documents exact Render setup and free
+hosting limitations (cold starts, ephemeral SQLite history, provider
+availability and rate limits).
+
 ## Orchestration
 
 `app/orchestrator.py` executes four advocate tasks concurrently with

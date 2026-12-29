@@ -1070,3 +1070,71 @@ Full results: docs/LIVE_EVALUATION.md.
 
 Local implementation and live verification complete.
 Public deployment and submission remain pending.
+
+
+## Task 006 — Secure deployment preparation (2026-12-29)
+
+### Intent
+
+Prepare the existing FastAPI application for deployment as a single
+Render web service with secure private asset provisioning, synthetic
+regression tests and deployment documentation, without changing the
+core deliberation workflow or accessing real credentials/assets.
+
+### Decisions and Assumptions
+
+- Render configuration is a Blueprint (`render.yaml`) for one free
+  Python 3.10.13 web service. It installs `requirements.txt`, starts one
+  Uvicorn worker bound to `0.0.0.0:$PORT`, checks `/health`, and marks
+  `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN` as `sync: false`.
+- Private JSON assets are supplied through a Render secret file
+  configured by `TRIBUNAL_ASSET_ARCHIVE_FILE`, containing a
+  base64-encoded ZIP archive. When unset (local development), existing
+  `TRIBUNAL_ASSET_DIR` loading is unchanged. Explicit `asset_dir` or
+  `asset_loader` overrides skip provisioning.
+- Provisioning is fail-closed and bounded: strict base64, secret/archive
+  /entry/total size and entry-count limits, relative allowed JSON paths,
+  regular entries with stored/deflated compression, no encryption,
+  symlinks or duplicates, required layout checks before extraction,
+  UTF-8 JSON parsing, staging validation through existing
+  `AssetLoader`/Pydantic schemas and atomic target replacement. Failures
+  abort startup with sanitized `AssetProvisioningError` messages and
+  leave existing assets untouched.
+- `*.zip` and `*.b64` are added to `.gitignore`; no private archive,
+  credential, token or local database is committed.
+
+### Actions
+
+- Added `app/provision_assets.py`.
+- Updated `app/config.py` for optional `TRIBUNAL_ASSET_ARCHIVE_FILE` and
+  `app/main.py` for startup provisioning before asset loading.
+- Added `render.yaml` and updated `.gitignore` and `.env.example`.
+- Added `tests/test_deployment_provisioning.py` with 38 synthetic
+  provisioning, startup integration and deployment configuration tests.
+- Updated `README.md`, `AGENTS.md`, `docs/DESIGN.md`,
+  `docs/VERIFICATION.md` and this audit trail with Task 006 status,
+  exact Render configuration instructions and free hosting limitations.
+
+### Verification
+
+- `.venv/bin/pytest -q`: 217 passed, 2 pre-existing dependency
+  deprecation warnings in 8.14s.
+- `.venv/bin/python -m compileall -q app tests scripts`: successful, no
+  output.
+- `node --check frontend/app.js`: successful, no output.
+- `git diff --check`: successful, no output.
+- No real `.env` read, real credential access, private asset upload,
+  external API call, Render deployment, commit or push occurred. Tests
+  used synthetic assets and archives only.
+
+### Remaining Limitations
+
+- The service was not deployed to Render; a human must configure secret
+  environment variables, upload the private asset secret file and verify
+  the deployed URL.
+- Render free hosting limitations remain: cold starts, ephemeral SQLite
+  run history, limited resources and single-worker operation, plus
+  OpenRouter model availability and rate limits.
+- The shared live access token and in-process rate/capacity limits are
+  coarse protections, not multi-user authentication or distributed rate
+  limiting.

@@ -88,12 +88,28 @@ observed live validation failures:
   distinguish facts, predictions and assumptions without introducing
   unsupported factual claims.
 
-Live OpenRouter calls, deployment and Git commit/push remain outside
-the current task scope. Genuine live model execution with real
-credentials remains unverified. Live outputs are genuine model outputs
-only when a real OpenRouter run is performed by a human; otherwise
-failed live requests are shown as failures and never replaced by mock
-results.
+Genuine live model execution was completed and recorded in
+`docs/LIVE_EVALUATION.md` for both Tribunal versions. Live outputs are
+genuine model outputs only when a real OpenRouter run is performed by a
+human; otherwise failed live requests are shown as failures and never
+replaced by mock results.
+
+Task 006 prepares secure Render deployment without changing the core
+deliberation workflow:
+
+- `render.yaml` defines a single free Python web service with
+  `pip install -r requirements.txt`, a single Uvicorn worker bound to
+  `0.0.0.0` and `$PORT`, health check `/health`, and secret environment
+  variables that are not committed.
+- Private JSON assets are provisioned at startup from a Render secret
+  file containing a base64-encoded ZIP archive. `app/provision_assets.py`
+  validates base64, archive structure, paths, file types, sizes,
+  required assets and strict asset schemas before installing the assets
+  atomically. Unsafe entries, traversal, symlinks, duplicates, encrypted
+  entries, oversized archives and invalid assets abort startup without
+  replacing existing assets.
+- Deployment documentation, free-hosting limitations and synthetic
+  provisioning regression tests were added.
 
 ## Live OpenRouter Mode (Simulated Only)
 
@@ -257,6 +273,100 @@ output, judges do not run and the run is marked `failed`. If a judge
 fails, successful judge outputs remain visible and the run is marked
 `incomplete`. Verdicts are never aggregated, ranked or merged.
 
+## Render Deployment (Task 006)
+
+`render.yaml` is a Render Blueprint for one free Python web service:
+
+- Runtime: Python `3.10.13` (`PYTHON_VERSION`).
+- Build command: `pip install -r requirements.txt`.
+- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`.
+- Health check path: `/health`.
+- Plan: `free`.
+- Live mode is configured server-side with `TRIBUNAL_LLM_MODE=openrouter`
+  and the official `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`.
+- Private assets are extracted at startup into `assets/private` from the
+  Render secret file path configured by `TRIBUNAL_ASSET_ARCHIVE_FILE`
+  (`/etc/secrets/tribunal-assets.zip.b64` in `render.yaml`).
+
+### Exact Render Setup
+
+1. Push the repository (without `.env`, private assets or generated
+   databases) and create a Render Blueprint from `render.yaml`, or create
+   a single Python web service manually with the build command, start
+   command, `/health` health check and free plan shown above. Use the
+   same `PYTHON_VERSION=3.10.13` setting.
+
+2. In the Render Dashboard for the service, open **Environment** and set
+   the two secret environment variables listed with `sync: false`:
+   - `OPENROUTER_API_KEY`: your OpenRouter API key.
+   - `TRIBUNAL_LIVE_ACCESS_TOKEN`: a high-entropy shared access token
+     required by the `X-Tribunal-Live-Access` header for live run
+     creation. Users enter this token in the frontend live-mode field;
+     it is never embedded in frontend source code.
+
+   Do not put either value in `render.yaml`, `.env.example` or Git.
+   Other live-mode reliability and capacity limits keep their documented
+   defaults; override them in Render's Environment settings only if
+   needed.
+
+3. On a trusted local machine with the private assets present, create
+   the base64 archive without adding it to Git:
+
+   ```bash
+   cd assets/private
+   zip -r ../tribunal-assets.zip .
+   cd ..
+   base64 -w0 tribunal-assets.zip > tribunal-assets.zip.b64
+   rm tribunal-assets.zip
+   ```
+
+   The ZIP must contain the `cases/`, `advocates/`, `judges/` and
+   `formats/` JSON assets at its root. Never commit the ZIP or base64
+   file; `.gitignore` excludes private assets, `*.zip` and `*.b64`.
+
+4. In the Render Dashboard, open **Environment** → **Secret Files**,
+   add a secret file named `tribunal-assets.zip.b64`, and paste the
+   contents of `tribunal-assets.zip.b64`. Render mounts it read-only at
+   `/etc/secrets/tribunal-assets.zip.b64`, matching
+   `TRIBUNAL_ASSET_ARCHIVE_FILE`.
+
+   Startup provisioning enforces these limits: base64 secret file at most
+   5,000,000 bytes, decoded ZIP at most 3,000,000 bytes, at most 100
+   entries, at most 500,000 uncompressed bytes per entry, at most
+   2,000,000 total uncompressed bytes, only regular JSON assets under the
+   allowed asset directories, no traversal/absolute/duplicate/symlink/
+   encrypted entries, and exactly four advocates, three judges, one
+   charge sheet and both formats for each case. The archive is validated
+   into a temporary staging directory, validated through the normal
+   `AssetLoader`/Pydantic schemas, then atomically installed into
+   `TRIBUNAL_ASSET_DIR`. Provisioning failure aborts application startup
+   without partially replacing existing assets.
+
+5. Deploy the service. Verify `GET /health` returns HTTP 200 and
+   `GET /api/cases` lists the provisioned case. Open the deployed URL,
+   select Version 1 or Version 2, enter the configured
+   `TRIBUNAL_LIVE_ACCESS_TOKEN` when prompted for live execution, and
+   review `/api/tribunal-config` to confirm server-side model assignments.
+
+### Free Hosting Limitations
+
+- **Cold starts:** Render free services can spin down after inactivity,
+  so the first request or run after idling can be slow while the service
+  restarts. Long live deliberations remain bounded by the configured
+  300-second total time budget and platform request behavior.
+- **Ephemeral SQLite history:** The free service has no persistent disk.
+  Run history stored in SQLite at `data/tribunal.db` can disappear on
+  restart, redeploy or spin-down. Treat run history as ephemeral.
+- **Provider availability and rate limits:** Live execution depends on
+  OpenRouter and the configured models. Provider outages, HTTP 429 rate
+  limits, timeouts and validation failures remain explicit failures, not
+  verdicts. The shared live access token and single-process rate/capacity
+  limits are coarse deployment protections, not multi-user authentication
+  or distributed rate limiting.
+- **Single worker:** `--workers 1` keeps in-process rate limits, run
+  capacity and observability consistent. The free instance has limited
+  CPU/memory and supports one active deliberation at a time by default.
+
 ## Automated Tests
 
 ```bash
@@ -275,7 +385,10 @@ and usage validation, server-side model configuration, both Tribunal
 versions, deliberation capacity limits, actual request-size
 enforcement and configuration hardening. Task 005D added bounded
 same-model validation recovery with correction observability and
-strengthened prompts. The full suite passes with 179 tests.
+strengthened prompts. Task 006 added secure Render deployment
+configuration and private asset provisioning tests using synthetic
+archives only. The full suite passes with 217 tests. No deployment or
+private asset upload occurred during Task 006.
 
 ## Documentation
 

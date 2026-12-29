@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: tribunal
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.10.13"
+      - key: TRIBUNAL_LLM_MODE
+        value: openrouter
+      - key: OPENROUTER_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: TRIBUNAL_ASSET_DIR
+        value: assets/private
+      - key: TRIBUNAL_ASSET_ARCHIVE_FILE
+        value: /etc/secrets/tribunal-assets.zip.b64
+      - key: TRIBUNAL_DB_PATH
+        value: data/tribunal.db
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: TRIBUNAL_LIVE_ACCESS_TOKEN
+        sync: false

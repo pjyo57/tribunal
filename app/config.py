@@ -82,6 +82,7 @@ class AppConfig:
     api_rate_window_seconds: float = DEFAULT_API_RATE_WINDOW_SECONDS
     api_max_concurrent_deliberations: int = DEFAULT_API_MAX_CONCURRENT_DELIBERATIONS
     api_max_queued_deliberations: int = DEFAULT_API_MAX_QUEUED_DELIBERATIONS
+    asset_archive_file: Path | None = None
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -343,12 +344,18 @@ def load_config() -> AppConfig:
     mode = settings.mode
     asset_dir_raw = _env_value(env, "TRIBUNAL_ASSET_DIR", DEFAULT_ASSET_DIR)
     db_path_raw = _env_value(env, "TRIBUNAL_DB_PATH", DEFAULT_DB_PATH)
+    archive_file_raw = _env_value(env, "TRIBUNAL_ASSET_ARCHIVE_FILE")
     asset_dir = Path(asset_dir_raw)
     db_path = Path(db_path_raw)
     if not asset_dir.is_absolute():
         asset_dir = Path.cwd() / asset_dir
     if not db_path.is_absolute():
         db_path = Path.cwd() / db_path
+    asset_archive_file: Path | None = None
+    if archive_file_raw is not None:
+        asset_archive_file = Path(archive_file_raw)
+        if not asset_archive_file.is_absolute():
+            asset_archive_file = Path.cwd() / asset_archive_file
     live_access_token = (
         _env_value(env, "TRIBUNAL_LIVE_ACCESS_TOKEN") or ""
     ).strip() or None
@@ -391,6 +398,7 @@ def load_config() -> AppConfig:
             0,
             MAX_API_QUEUED_DELIBERATIONS,
         ),
+        asset_archive_file=asset_archive_file,
     )
 
 

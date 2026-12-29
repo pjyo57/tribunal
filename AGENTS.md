@@ -184,10 +184,23 @@ Completed:
   sanitized feedback and strengthened prompts. Python
   compilation, JavaScript syntax and Git diff checks passed.
   No real provider requests or credential accesses were made.
+- Task 006 implemented secure Render deployment preparation:
+  render.yaml free single-worker Python web service configuration,
+  startup provisioning of private JSON assets from a base64-encoded
+  Render secret ZIP with path, file-type, size, required-asset and
+  schema validation, atomic installation, deployment documentation and
+  synthetic provisioning regression tests. The core deliberation
+  workflow, both Tribunal versions, strict validation, bounded recovery,
+  participant independence and live access protection were preserved.
+- Task 006 automated tests executed: 217 passed, including 38 new
+  provisioning/deployment regressions using synthetic assets only;
+  Python compilation, JavaScript syntax and Git diff checks passed. No
+  real credentials, `.env` reads, private asset uploads, external API
+  calls, deployment, commit or push occurred.
 
 Pending:
 
-- Human review of Task 005B, Task 005C and Task 005D
+- Human review of Task 005B, Task 005C, Task 005D and Task 006
   working-tree changes and approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
@@ -197,15 +210,19 @@ Pending:
   failures motivated Task 005D, but genuine live re-execution
   after recovery changes remains pending independent human
   verification.
-- Deployment.
+- Public deployment to Render using the Task 006 configuration,
+  secret environment variables and uploaded private asset secret file;
+  independent human verification of the deployed service remains
+  pending.
 
 ## Current Development Goal
 
-Review and verify Task 005D bounded same-model validation
-recovery together with the previously completed Task 005B/
-005C live hardening and both Tribunal versions, documentation,
-and tests before deployment. Genuine live model execution
-remains pending independent human verification.
+Review and verify Task 006 secure Render deployment preparation
+together with the previously completed Task 005B/005C/005D live
+hardening, bounded recovery, both Tribunal versions, documentation
+and tests before public deployment. Genuine live re-execution after
+recovery and the deployed environment remain pending independent
+human verification.
 
 ## Task 003 — Backend Implementation
 
@@ -237,3 +254,24 @@ no browser visual verification is claimed. Tests use
 independent synthetic assets and mocked or simulated model
 responses. Manual browser verification steps and remaining
 limitations are documented in `docs/VERIFICATION.md`.
+
+
+## Task 006 — Secure Render Deployment Preparation
+
+Task 006 instructions: docs/agent_tasks/006_deployment.md
+
+Task 006 prepares secure public deployment without changing the core
+deliberation workflow. `render.yaml` configures a free Python Render web
+service with `pip install -r requirements.txt`, a single Uvicorn worker
+bound to `0.0.0.0:$PORT`, and health check `/health`. Secret variables
+are declared with `sync: false` and no credentials are committed.
+`app/provision_assets.py` decodes a base64-encoded Render secret ZIP
+file at startup, validates base64, archive size/entry limits, allowed
+asset paths, entry types, required assets and strict asset schemas
+before atomically installing assets into `TRIBUNAL_ASSET_DIR`. Synthetic
+provisioning tests cover success, replacement, malformed archives,
+traversal, symlinks, encrypted entries, duplicates, size limits, missing
+or invalid assets, startup integration and Render/Git ignore settings.
+Public deployment, secret upload, real credentials, external calls,
+commit and push remain pending human action. Free hosting limitations
+are documented in `README.md`.

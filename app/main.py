@@ -37,6 +37,7 @@ from app.asset_loader import (
 from app.config import ConfigError, load_config
 from app.llm_client import LLMClient, LLMClientError
 from app.orchestrator import TribunalOrchestrator
+from app.provision_assets import provision_assets_if_configured
 from app.schemas import CaseSummary, ChargeSheet, RunCreateRequest, RunRecord
 from app.storage import SQLiteStorage, sanitize_error
 
@@ -145,6 +146,11 @@ def create_app(
             if asset_dir is not None
             else getattr(config, "asset_dir", None)
         )
+        if asset_dir is None:
+            provision_assets_if_configured(
+                getattr(config, "asset_archive_file", None),
+                resolved_asset_dir,
+            )
         loader = AssetLoader(resolved_asset_dir)
     else:
         loader = asset_loader

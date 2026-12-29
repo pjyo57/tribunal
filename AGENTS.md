@@ -232,28 +232,41 @@ Completed:
   metadata; Python compilation, JavaScript syntax and `git diff --check`
   passed. No real credentials, `.env` reads, private asset transmission,
   real provider calls, deployment, commit or push occurred.
+- Task 008 recorded the actual human deployed live verifications of both
+  Tribunal versions on the public Render deployment
+  (`https://tribunal-a6sz.onrender.com`) on 29 December 2026 and finalized
+  submission documentation. Both versions completed genuine live
+  executions with 100% final participant validation and 0 model
+  mismatches. An earlier deployed Version 2 attempt was `incomplete` and
+  correctly preserved valid outputs without fabricating a verdict.
+  Independent Task 007 verification was recorded as 230 tests passed with
+  two pre-existing dependency warnings, Python compilation, JavaScript
+  syntax and asset validation. Earlier local and deployed failures,
+  historical evidence and semantic limitations were preserved. Task 008
+  was documentation-only: no application code, tests, configuration,
+  assets or model assignments were modified, and no live provider calls,
+  credentials exposure, commit, push or deployment occurred.
 
 Pending:
 
-- Human review of Task 005B, Task 005C, Task 005D, Task 006, Task 006B and
-  Task 007 working-tree changes and approval to commit.
-- Manual browser verification of visual layout and
-  interactive states (browser automation unavailable in
-  this environment; checklist is in `docs/VERIFICATION.md`).
-- Redeployment of the Task 007 reliability corrections to Render and
-  genuine live re-execution of both Tribunal versions by a human;
-  successful deployed deliberations remain unverified.
-- Independent human verification of the deployed service continues to
-  remain pending.
+- Manual browser verification of remaining visual layout and interactive
+  state checklist items in `docs/VERIFICATION.md`; browser-extension tests
+  were not performed and are not claimed.
+- The documented live evaluations are a limited sample; future runs are
+  not guaranteed to succeed. Same-model correction recovery was observed
+  on the deployed service, but live token-limit truncation recovery was
+  not specifically demonstrated without per-attempt evidence.
+- Structural validation still does not establish factual correctness or
+  philosophical quality; semantic limitations remain documented.
 
 ## Current Development Goal
 
-Review and verify the Task 007 reliability corrections and final project
-documentation together with the previously completed Task 005B/005C/005D
-live hardening, bounded recovery, both Tribunal versions, secure Render
-deployment preparation and tests. Redeployment and genuine live
-re-execution of the deployed environment remain pending independent human
-verification.
+Final academic submission documentation is complete and reflects actual
+local and deployed verification. Task 008 documentation changes have been
+independently reviewed and approved for the final commit. Public deployment verification of
+both versions succeeded on 29 December 2026; remaining limitations are
+recorded honestly in `README.md`, `docs/LIVE_EVALUATION.md` and
+`docs/VERIFICATION.md`.
 
 ## Task 003 — Backend Implementation
 
@@ -367,5 +380,40 @@ Detailed development history remains in `docs/AUDIT_TRAIL.md`.
 Task 007 verification: 230 automated tests passed; Python compilation,
 JavaScript syntax and `git diff --check` passed. No real credentials, `.env`
 reads, private asset transmission, real provider calls, commit, push or
-deployment occurred. Successful deployed live deliberations remain
-unverified pending redeployment and human verification.
+deployment occurred. Successful deployed live deliberations remained
+unverified pending redeployment and human verification at the time of
+Task 007.
+
+## Task 008 — Final Evaluation and Submission Documentation
+
+Task 008 instructions: docs/agent_tasks/008_final_evaluation.md
+
+Task 008 documented the actual human deployed live verifications of both
+Tribunal versions on the public Render deployment
+(`https://tribunal-a6sz.onrender.com`) on 29 December 2026.
+
+- Version 1, run `25618b0e-9ee9-437c-b77c-3ba30b2fe2ea`: completed, live,
+  4/4 advocates and 3/3 judges validated, 1 actual distinct model, 0 model
+  mismatches.
+- Version 2, run `7b590b41-7f48-45db-826d-a822853b6ab6`: completed, live,
+  4/4 advocates and 3/3 judges validated, 7 actual distinct models, 0
+  model mismatches.
+- Earlier deployed Version 2 run
+  `87a1c0e7-b693-4705-a952-8906a8012a7d`: incomplete, with valid judge
+  outputs preserved, one judge failed after exhausted corrections, and no
+  verdict fabricated or aggregated.
+
+Both successful deployed runs produced the same three independent
+verdicts (Judge A NOT JUSTIFIED, Judge B JUSTIFIED, Judge C NOT
+JUSTIFIED), which does not imply identical reasoning. Same-model
+correction recovery was demonstrated, but live token-limit truncation
+recovery was not specifically demonstrated without per-attempt evidence.
+Earlier local and deployed failures and semantic limitations were
+preserved.
+
+Independent Task 007 verification was recorded as 230 automated tests
+passed with two pre-existing dependency warnings, Python compilation,
+JavaScript syntax and asset validation. Task 008 was documentation-only:
+no application code, tests, configuration, assets or model assignments
+were modified, and no live provider calls, credentials exposure, commit,
+push or deployment occurred.

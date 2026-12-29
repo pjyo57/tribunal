@@ -1387,3 +1387,76 @@ Date: 2026-12-29
   and source-level integration assertions.
 - Structural validation still does not prove semantic factual grounding
   or philosophical reasoning quality.
+
+## Task 008 — Final Evaluation and Submission Documentation
+
+Date: 2026-12-29
+
+### Independent Task 007 Verification
+
+The independent verification of Task 007 reported:
+
+- 230 automated tests passed, with two pre-existing dependency warnings.
+- Python compilation passed.
+- JavaScript syntax validation passed.
+- Asset validation passed.
+- No credentials or private course assets were exposed, and no real
+  provider calls, commit, push or deployment occurred during that
+  verification.
+
+### Actual Human Deployed Verification
+
+On 29 December 2026, a human executed genuine live deliberations for both
+Tribunal versions against the public Render deployment at
+`https://tribunal-a6sz.onrender.com`, after redeploying the Task 007
+changes.
+
+Verified deployed runs:
+
+- **Version 1**, run `25618b0e-9ee9-437c-b77c-3ba30b2fe2ea`: status
+  `completed`, execution mode `live`, 4/4 validated advocates, 3/3
+  validated judges, 1 actual distinct model, 0 model mismatches, all seven
+  participants using `deepseek/deepseek-v4.1-flash`. Judge C recovered
+  after one bounded same-model correction. Verdicts: Judge A NOT
+  JUSTIFIED, Judge B JUSTIFIED, Judge C NOT JUSTIFIED.
+- **Version 2**, run `7b590b41-7f48-45db-826d-a822853b6ab6`: status
+  `completed`, execution mode `live`, 4/4 validated advocates, 3/3
+  validated judges, 7 actual distinct models, 0 model mismatches. Grey
+  Worm recovered after one correction; Judge A and Judge C each recovered
+  after two corrections. Verdicts: Judge A NOT JUSTIFIED, Judge B
+  JUSTIFIED, Judge C NOT JUSTIFIED.
+- **Version 2 incomplete run**, run
+  `87a1c0e7-b693-4705-a952-8906a8012a7d`: status `incomplete`, 4/4
+  validated advocates, 2/3 validated judges, 7 actual distinct models, 0
+  model mismatches. Grey Worm recovered after two corrections; Judge A
+  exhausted two corrections and failed with `invalid_output` due to
+  incorrect string field types for `main_principle`, `reasons` and
+  `doubt`. Valid outputs were preserved and no verdict was fabricated or
+  aggregated.
+
+All final finish reasons in these runs were `stop`, and there were no
+missing participant-level aggregate metrics. Full metrics, assignments,
+comparative findings and semantic limitations are recorded in
+`docs/LIVE_EVALUATION.md`.
+
+Earlier deployed failures (`c052a761-800a-4582-bc2e-7b22c672effb` and
+`d400e103-4942-4f96-95f1-544eef9d4419`) and earlier local failures remain
+preserved in `docs/LIVE_EVALUATION.md` and `docs/AUDIT_TRAIL.md`.
+
+No browser-extension tests were performed or claimed in this verification.
+
+### Remaining Limitations
+
+- Same-model correction recovery was observed in deployed runs, but final
+  `finish_reason=stop` does not establish the original reason for each
+  correction. Live token-limit truncation recovery was not specifically
+  demonstrated without per-attempt evidence.
+- Structural validation does not establish factual correctness or
+  philosophical quality. Observed semantic limitations include
+  unsupported claims that Daenerys was unarmed (not established by F-06
+  alone), overconfident predictions, insufficiently supported feasibility
+  judgments and an ambiguously phrased judge doubt.
+- Render free hosting retains cold-start and ephemeral SQLite storage
+  limitations.
+- The documented evaluations are a limited sample and do not establish
+  general conclusions or guarantee future run success.

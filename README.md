@@ -52,8 +52,8 @@ identifiers.
 The workflow has two strict stages:
 
 1. Four independent advocates receive the same submitted charge sheet and
-   only their own profile. They execute concurrently and never see each
-   other's outputs.
+   only their own profile. They execute independently under the configured
+   concurrency limit and never see each other's outputs.
 2. Three independent judges receive the original charge sheet, all four
    validated advocate arguments and only their own profile. Judges never
    see other judges' profiles, reasoning or verdicts.
@@ -136,31 +136,45 @@ duration and 9.23% fewer total tokens; Version 1 required no validation
 corrections. One successful run per version is not enough for general
 comparative conclusions.
 
-## Honest Deployed Evaluation Status
+## Deployed Live Evaluation
 
-The Render deployment succeeded on 29 December 2026, and public `/health`,
-case and configuration endpoints were verified. **Successful deployed live
-deliberations have not been verified yet.**
+Both Tribunal versions completed genuine live executions on the public
+deployment on 29 December 2026.
 
-Observed deployed runs:
+| Metric | Version 1 | Version 2 |
+|---|---:|---:|
+| Run ID | `25618b0e-9ee9-437c-b77c-3ba30b2fe2ea` | `7b590b41-7f48-45db-826d-a822853b6ab6` |
+| Status | completed | completed |
+| Actual distinct models | 1 | 7 |
+| Validated participants | 7/7 | 7/7 |
+| API attempts | 8 | 12 |
+| Validation corrections | 1 | 5 |
+| First-attempt success | 85.71% | 57.14% |
+| Final participant success | 100% | 100% |
+| Total tokens | 72891 | 83774 |
+| Duration (seconds) | 179.47 | 162.33 |
+| Reported cost (USD) | 0.02869128 | 0.00957373 |
 
-- **Version 1**, run `c052a761-800a-4582-bc2e-7b22c672effb`: four advocates
-  and two judges validated; Judge C failed because `finish_reason` was not
-  `stop`; run status `incomplete`.
-- **Version 2**, run `d400e103-4942-4f96-95f1-544eef9d4419`: three
-  advocates validated; Grey Worm failed because `finish_reason` was not
-  `stop`; judges were correctly not convened; run status `failed`.
+| Judge | Version 1 | Version 2 |
+|---|---|---|
+| Duty and Right | NOT JUSTIFIED | NOT JUSTIFIED |
+| Harm and Liberty | JUSTIFIED | JUSTIFIED |
+| Power and Responsibility | NOT JUSTIFIED | NOT JUSTIFIED |
 
-The exact provider finish reasons were not recorded in those deployed
-runs. Token-limit truncation is suspected but not confirmed. Task 007 adds
-sanitized `finish_reason` observability, bounded recovery for
-`finish_reason=length`, and the frontend execution-mode fallback. The
-deployed service must be redeployed and genuine live runs re-executed by a
-human before deployed success is claimed.
+In these two successful deployed runs Version 2 had approximately 66.63%
+lower reported API cost, 9.55% shorter duration and 14.93% more total
+tokens; Version 1 required fewer validation corrections. Both achieved
+100% final participant validation and produced the same three independent
+verdicts, which does not imply identical reasoning. A separate deployed
+Version 2 attempt was `incomplete` after one judge exhausted bounded
+corrections; valid outputs were preserved and no verdict was fabricated.
+Detailed metrics for all deployed runs, earlier local and deployed
+failures, and comparative analysis are in `docs/LIVE_EVALUATION.md`.
 
 ## Live Access Token
 
-Live mode requires server-side secrets that are never committed:
+Live access requires an evaluator token supplied privately by the project
+owner. Live mode requires server-side secrets that are never committed:
 
 - `OPENROUTER_API_KEY`: OpenRouter API key.
 - `TRIBUNAL_LIVE_ACCESS_TOKEN`: high-entropy shared access token required
@@ -217,7 +231,7 @@ verification.
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
 - Health check: `/health`
 - Pinned assignments and reliability settings matching the verified local
-  live evaluations.
+  and deployed live evaluations.
 - Secret variables `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN`
   declared with `sync: false`.
 
@@ -243,7 +257,19 @@ the exact setup steps and provisioning limits.
 - **Semantic validation:** Validators check structure, allowed values,
   fact-ID existence, sentence/word heuristics and independence. They do not
   prove factual grounding, evidence quality or sound philosophical
-  reasoning. Fact-ID existence is structural traceability only.
+  reasoning. Fact-ID existence is structural traceability only. Observed
+  successful runs still contained unsupported claims (for example that
+  Daenerys was unarmed, which F-06 alone does not establish), overconfident
+  predictions, insufficiently supported feasibility judgments and an
+  ambiguously phrased judge doubt.
+- **Correction recovery:** Same-model correction recovery was observed in
+  deployed runs. Final `finish_reason=stop` does not establish the original
+  reason for each correction, so live token-limit truncation recovery has
+  not been specifically demonstrated without per-attempt evidence.
+- **Sample size:** The documented evaluations are a small number of runs.
+  Comparative cost, token and duration observations are not statistically
+  established general conclusions, and future runs are not guaranteed to
+  succeed.
 - **Human judgment:** The Tribunal is a moral and political deliberation
   aid, not a criminal-law judgment and not a replacement for human
   decision-making. Matching verdicts across judges or versions do not imply
@@ -260,5 +286,5 @@ the exact setup steps and provisioning limits.
   verification history.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) — commands, actual results
   and verification coverage.
-- [docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) — genuine local live
-  evaluation results and limitations.
+- [docs/LIVE_EVALUATION.md](docs/LIVE_EVALUATION.md) — genuine local and
+  deployed live evaluation results, historical failures and limitations.

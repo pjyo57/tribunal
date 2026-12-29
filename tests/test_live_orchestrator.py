@@ -155,6 +155,28 @@ class JudgeFailureTransport(FakeOpenRouterTransport):
         return await super().handle_async_request(request)
 
 
+
+
+class PersistentInvalidAgentTransport(FakeOpenRouterTransport):
+    def __init__(self, agent_id: str, payload: dict[str, Any]) -> None:
+        super().__init__()
+        self.invalid_agent_id = agent_id
+        self.invalid_payload = payload
+
+    def _request_agent_id(self, request: httpx.Request) -> str | None:
+        body = json.loads(request.content)
+        text = "\n".join(message["content"] for message in body["messages"])
+        match = re.search(r'"agent_id"\s*:\s*"([^"]+)"', text)
+        return match.group(1) if match else None
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self._request_agent_id(request) == self.invalid_agent_id:
+            return _chat_completion_response(json.dumps(self.invalid_payload))
+        return _chat_completion_response(
+            json.dumps(_payload_for_request(request))
+        )
+
 def make_live_client(
     transport: Any, **settings_overrides: Any
 ) -> OpenRouterLLMClient:
@@ -225,7 +247,7 @@ def test_live_failure_of_all_advocates_prevents_judges(
 def test_advocate_failure_prevents_judge_execution(
     case_assets, storage: SQLiteStorage
 ) -> None:
-    transport = FakeOpenRouterTransport()
+    bad_agent_id = case_assets.advocates[0].agent_id
     bad = {
         "position": "bad argues the killing was justified from the facts.",
         "argument": [
@@ -240,7 +262,7 @@ def test_advocate_failure_prevents_judge_execution(
         "doubt": "One unclear fact.",
         "closing": "Closing statement.",
     }
-    transport.payloads.append(bad)
+    transport = PersistentInvalidAgentTransport(bad_agent_id, bad)
     client = make_live_client(transport)
     orchestrator = TribunalOrchestrator(client, storage)
     record = run(orchestrator.run(case_assets.charge_sheet, case_assets))
@@ -248,10 +270,14 @@ def test_advocate_failure_prevents_judge_execution(
     assert record.status == "failed"
     failed = [agent for agent in record.advocates if agent.status == "failed"]
     assert len(failed) == 1
+    assert failed[0].agent_id == bad_agent_id
     assert failed[0].error is not None
     assert "unknown charge-sheet fact ID" in failed[0].error
     assert all(agent.status == "pending" for agent in record.judges)
-    assert len(transport.requests) == 4
+    assert len(transport.requests) == 6
+    observation = record.observability[bad_agent_id]
+    assert observation.attempts == 3
+    assert observation.correction_attempts == 2
 
 
 def test_partial_judge_failure_preserves_successful_verdicts(
@@ -273,7 +299,10 @@ def test_partial_judge_failure_preserves_successful_verdicts(
 def test_malformed_live_output_is_explicit_failure(
     case_assets, storage: SQLiteStorage
 ) -> None:
-    transport = FakeOpenRouterTransport(payloads=[{"unexpected": True}])
+    bad_agent_id = case_assets.advocates[0].agent_id
+    transport = PersistentInvalidAgentTransport(
+        bad_agent_id, {"unexpected": True}
+    )
     client = make_live_client(transport)
     orchestrator = TribunalOrchestrator(client, storage)
     record = run(orchestrator.run(case_assets.charge_sheet, case_assets))
@@ -283,6 +312,10 @@ def test_malformed_live_output_is_explicit_failure(
     assert len(failed) == 1
     assert failed[0].error is not None
     assert "validation failed" in failed[0].error
+    assert len(transport.requests) == 6
+    observation = record.observability[bad_agent_id]
+    assert observation.attempts == 3
+    assert observation.correction_attempts == 2
 
 
 def test_no_silent_fallback_to_mock_on_live_transport_error(

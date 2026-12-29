@@ -948,3 +948,101 @@ The six remaining Task 005B findings were addressed in the
 reviewed implementation.
 
 Genuine OpenRouter execution and deployment remain pending.
+
+
+## Task 005D — Bounded validation recovery (2026-12-29)
+
+### Intent
+
+Implement bounded same-model validation recovery for the observed
+genuine live execution validation failures without changing strict
+validation, participant independence, stage barriers or both Tribunal
+version requirements. No credential access, real provider calls,
+commit, push or deployment.
+
+### Decisions and Assumptions
+
+- Recovery applies only after output validation failure (including
+  malformed/empty model JSON output), with a hard maximum of two
+  correction attempts per participant in addition to the initial
+  request. Provider execution failures such as exhausted HTTP 429
+  retries are not converted into corrections.
+- Every correction reuses the participant's frozen server-side model
+  assignment and the existing orchestration, concurrency, provider
+  retry and deliberation-deadline machinery. Failed model outputs are
+  never silently truncated, rewritten, substituted with another model
+  or replaced by mock output.
+- Correction messages preserve the participant's original allowed
+  context and add sanitized validation feedback requesting one
+  complete corrected JSON response. Rejected response text is not
+  replayed.
+- Observability extends the existing per-agent `LLMObservation` with
+  `correction_attempts` and cumulative attempts, latency, tokens and
+  cost across attempts. Missing metrics stay unknown (`null`), not
+  zero; legacy records default `correction_attempts` to zero.
+- Shared prompts are strengthened for one-sentence positions, closing
+  target/maximum length, fact/prediction/assumption separation and
+  unsupported factual claims.
+
+### Actions
+
+- Updated `app/llm_client.py` with `LLMMalformedOutputError` and
+  retention of parsed usage/model metadata on malformed completions.
+- Updated `app/prompts.py` with strengthened shared/advocate prompt
+  instructions and `build_correction_messages`.
+- Updated `app/schemas.py` with `LLMObservation.correction_attempts`.
+- Updated `app/orchestrator.py` with one shared bounded
+  validation-recovery loop for advocates and judges in both versions,
+  deadline guard, sanitized feedback and cumulative observation
+  aggregation.
+- Added `tests/test_validation_recovery.py` and updated existing
+  persistent-invalid-output expectations in `tests/test_orchestrator.py`
+  and `tests/test_live_orchestrator.py`.
+- Updated `AGENTS.md`, `README.md`, `docs/DESIGN.md`,
+  `docs/VERIFICATION.md` and this audit trail.
+
+### Verification
+
+- `.venv/bin/pytest -q`: 179 passed, 2 pre-existing dependency
+  deprecation warnings in 7.69s.
+- `python3 -m compileall -q app tests`: successful, no output.
+- `node --check frontend/app.js`: successful, no output.
+- `git diff --check`: successful, no output.
+- No real OpenRouter request, real credential access, `.env` read,
+  commit, push or deployment occurred. Tests use synthetic assets and
+  simulated provider responses.
+
+### Remaining Limitations
+
+- Genuine live re-execution after recovery changes remains pending
+  independent human verification.
+- Semantic factual grounding and prompt-injection resistance are not
+  proven by structural validation or simulated tests.
+- Bounded recovery adds at most two correction requests per participant
+  within the existing overall deadline; live provider behavior under
+  correction remains to be observed by a human.
+
+### Task 005D — Independent verification (2026-12-29)
+
+Coding agent: OpenCode / DeepSeek V4.1 Flash Free.
+
+Independent verification:
+- 179 tests passed, 2 existing dependency warnings.
+- 211 source-derived strings verified.
+- Python compilation and JavaScript syntax passed.
+- Git diff checks passed.
+- Credentials and private assets remain untracked.
+
+Reviewed bounded same-model correction, participant
+independence, stage barriers, shared deadlines and
+cumulative observability.
+
+Remaining limitations:
+- Semantic factual grounding is not guaranteed.
+- Actual model metadata reflects the last reported attempt.
+- Provider usage may be incomplete.
+- Correction counts are available through the API but
+  are not explicitly displayed in the frontend.
+
+Genuine live verification of the recovery implementation
+remains pending.

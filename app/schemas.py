@@ -306,6 +306,7 @@ class LLMObservation(StrictModel):
     actual_model: str | None = None
     execution_mode: str
     attempts: int = 1
+    correction_attempts: int = Field(default=0, ge=0)
     latency_seconds: float | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None

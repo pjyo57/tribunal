@@ -354,7 +354,8 @@ def test_failed_validation_output_records_invalid_output_observation(
     observation = record.observability.get(invalid_id) if record.observability else None
     assert observation is not None
     assert observation.failure_category == "invalid_output"
-    assert observation.attempts == 1
+    assert observation.attempts == 3
+    assert observation.correction_attempts == 2
 
 
 def test_list_runs_returns_persisted_records(

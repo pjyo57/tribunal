@@ -160,24 +160,52 @@ Completed:
   absent; Python compilation, JavaScript syntax, Git
   whitespace and asset source-fidelity validation passed.
   No real provider requests were made.
+- Task 005D implemented bounded same-model validation
+  recovery for observed live execution validation failures:
+  at most two correction attempts per participant after an
+  advocate or judge output validation failure, sanitized
+  validation feedback requesting one complete corrected JSON
+  response, same assigned model on every correction for both
+  Tribunal versions, and no mock substitution or silent
+  output rewriting. Correction attempts remain within client
+  concurrency, provider retry and overall deliberation
+  deadline limits. Observability now records
+  `correction_attempts` and cumulative attempts, latency,
+  token usage and cost across attempts where reported
+  (missing metrics remain unknown), and shared prompts
+  strengthen position/closing length and fact, prediction and
+  assumption discipline.
+- Task 005D automated tests executed: 179 passed, including
+  13 new recovery regressions covering both versions,
+  advocates and judges, two-sentence position, overlength
+  closing, invalid JSON, exhausted corrections, same-model
+  enforcement, independence and stage barriers, deadline
+  enforcement, cumulative and missing usage observability,
+  sanitized feedback and strengthened prompts. Python
+  compilation, JavaScript syntax and Git diff checks passed.
+  No real provider requests or credential accesses were made.
 
 Pending:
 
-- Human review of Task 005B and Task 005C working-tree
-  changes and approval to commit.
+- Human review of Task 005B, Task 005C and Task 005D
+  working-tree changes and approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
   this environment; checklist is in `docs/VERIFICATION.md`).
 - Genuine live model execution with real OpenRouter
-  credentials; remains unverified.
+  credentials; remains unverified. Observed live validation
+  failures motivated Task 005D, but genuine live re-execution
+  after recovery changes remains pending independent human
+  verification.
 - Deployment.
 
 ## Current Development Goal
 
-Review and verify Task 005C, including both Tribunal versions,
-the completed live integration hardening, documentation, and
-tests before deployment. Genuine live model execution remains
-pending independent human verification.
+Review and verify Task 005D bounded same-model validation
+recovery together with the previously completed Task 005B/
+005C live hardening and both Tribunal versions, documentation,
+and tests before deployment. Genuine live model execution
+remains pending independent human verification.
 
 ## Task 003 — Backend Implementation
 

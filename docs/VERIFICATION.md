@@ -956,3 +956,120 @@ Date: 2026-12-29
   The manual checklist above remains unperformed and no visual claim is
   made.
 - Work-tree changes were not committed or pushed.
+
+
+## Task 005D — Bounded Same-Model Validation Recovery
+
+Date: 2026-12-29
+
+### Scope Implemented and Verified
+
+- Bounded recovery: at most two correction attempts per participant
+  after an advocate or judge output validation failure, for both
+  `version_1` and `version_2`.
+- Same-model enforcement: every correction request uses the same
+  participant's frozen assigned model; no model substitution, mock
+  substitution, truncation or silent rewriting occurs.
+- Sanitized validation feedback requests a complete corrected JSON
+  response. Previous rejected response text is not replayed, and
+  credential-like feedback text is redacted.
+- Strict validation, independence and stage barriers are preserved.
+- Correction attempts pass through the existing client concurrency
+  limit, provider retry policy and overall deliberation deadline. The
+  orchestrator also rejects a correction after deadline expiry and
+  records `time_budget_exceeded`.
+- Observability records `correction_attempts` and cumulative provider
+  attempts, latency, token usage and cost across attempts where
+  reported; missing metrics remain `null`, not zero.
+- Shared prompts strengthen one-sentence positions, 80-100 word target
+  closing with 120 maximum, and separation of facts, predictions and
+  assumptions without unsupported factual claims.
+
+### Commands and Actual Results
+
+1. Full automated suite:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   179 passed, 2 warnings in 7.69s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry import
+   and Starlette TestClient/httpx compatibility).
+
+2. Python compilation:
+
+   ```bash
+   python3 -m compileall -q app tests
+   ```
+
+   Actual result: command exited successfully with no output.
+
+3. JavaScript syntax:
+
+   ```bash
+   node --check frontend/app.js
+   ```
+
+   Actual result: command exited successfully with no output.
+
+4. Git whitespace check:
+
+   ```bash
+   git diff --check
+   ```
+
+   Actual result: command exited successfully with no output.
+
+### Automated Coverage Added in Task 005D
+
+`tests/test_validation_recovery.py` adds 13 tests covering:
+
+- Two-sentence position recovery in both `version_1` and `version_2`
+  with same-model enforcement on every request.
+- Overlength closing recovery for a 122-word closing without truncating
+  or rewriting the accepted response.
+- Invalid JSON completion recovery with sanitized feedback requesting a
+  complete corrected JSON response.
+- Judge output recovery while preserving judge independence and all
+  four validated advocate arguments.
+- Exhausted advocate correction attempts preserving the staging barrier
+  so no judge runs.
+- Exhausted judge correction attempts preserving other successful
+  verdicts and marking the run incomplete.
+- Same-model enforcement across two corrected participants under
+  `version_2`.
+- Overall deadline enforcement before issuing correction attempts.
+- Cumulative attempts, token usage, latency and cost across attempts,
+  including persistence.
+- Missing usage across attempts remaining unknown rather than zero.
+- Sanitized validation feedback redacting credential-like values.
+- Strengthened prompt instructions for both advocates and judges.
+
+Existing tests were updated only where bounded recovery intentionally
+changed expectations: persistent invalid live/mock outputs now retry
+two corrections before failing, and failed-validation observations
+record three cumulative attempts and two correction attempts.
+
+### Limitations and Distinctions
+
+- All Task 005D verification uses synthetic assets, temporary SQLite
+  databases and simulated HTTPX transport responses with synthetic
+  credentials. No real OpenRouter request was made and no `.env` file
+  or real credential was accessed.
+- The observed live failures recorded in the task specification were
+  addressed by implementation and simulated regression tests only.
+  Genuine live re-execution after Task 005D remains pending independent
+  human verification.
+- Cumulative metrics remain unknown when any attempt lacks the metric,
+  because the provider may omit usage or cost.
+- The strengthened prompt instructions improve guidance but do not
+  provide semantic factual-grounding verification.
+- Work-tree changes were not committed or pushed and no deployment was
+  performed.

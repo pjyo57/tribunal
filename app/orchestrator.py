@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,6 +12,7 @@ from app.asset_loader import CaseAssets
 from app.llm_client import (
     LLMClient,
     LLMClientError,
+    LLMMalformedOutputError,
     LLMRequest,
     UnsupportedExecutionModeError,
 )
@@ -20,7 +22,11 @@ from app.model_assignments import (
     resolve_model_assignments,
     summarize_model_diversity,
 )
-from app.prompts import build_advocate_messages, build_judge_messages
+from app.prompts import (
+    build_advocate_messages,
+    build_correction_messages,
+    build_judge_messages,
+)
 from app.schemas import (
     AdvocateOutput,
     AdvocateProfile,
@@ -36,8 +42,21 @@ from app.storage import SQLiteStorage, sanitize_error
 from app.validators import OutputValidationError, validate_advocate_output, validate_judge_output
 
 
+MAX_CORRECTION_ATTEMPTS = 2
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass(frozen=True)
+class _ExecutionOutcome:
+    agent_id: str
+    status: str
+    output: Any | None
+    error: str | None
+    completed_at: str
+    observation: LLMObservation
 
 
 def _sanitize_configuration(value: Any) -> Any:
@@ -204,10 +223,13 @@ class TribunalOrchestrator:
                 for profile in assets.advocates
             ]
         )
+        observations = {
+            result.agent_id: result.observation for result in advocate_results
+        }
         record = record.model_copy(
             update={"advocates": self._merge_statuses(record.advocates, advocate_results)}
         )
-        record = self._attach_observability(record)
+        record = self._attach_observability(record, observations)
         self.storage.save_run(record)
 
         if any(agent.status == "failed" for agent in record.advocates):
@@ -254,10 +276,13 @@ class TribunalOrchestrator:
                 for profile in assets.judges
             ]
         )
+        observations.update(
+            {result.agent_id: result.observation for result in judge_results}
+        )
         record = record.model_copy(
             update={"judges": self._merge_statuses(record.judges, judge_results)}
         )
-        record = self._attach_observability(record)
+        record = self._attach_observability(record, observations)
         final_status = (
             "completed"
             if all(agent.status == "succeeded" for agent in record.judges)
@@ -312,10 +337,16 @@ class TribunalOrchestrator:
             )
         return observation
 
-    def _attach_observability(self, record: RunRecord) -> RunRecord:
+    def _attach_observability(
+        self,
+        record: RunRecord,
+        observations: dict[str, LLMObservation] | None = None,
+    ) -> RunRecord:
         observability: dict[str, LLMObservation] = {}
         for agent in list(record.advocates) + list(record.judges):
-            observation = self._observation_for(agent.agent_id, record.run_id)
+            observation = (observations or {}).get(agent.agent_id)
+            if observation is None:
+                observation = self._observation_for(agent.agent_id, record.run_id)
             configured_model = record.model_assignments.get(agent.agent_id)
             if observation.requested_model is None and configured_model:
                 observation = observation.model_copy(
@@ -323,7 +354,11 @@ class TribunalOrchestrator:
                 )
             if agent.status == "pending":
                 observation = observation.model_copy(
-                    update={"attempts": 0, "failure_category": None}
+                    update={
+                        "attempts": 0,
+                        "correction_attempts": 0,
+                        "failure_category": None,
+                    }
                 )
             elif agent.status == "failed":
                 if observation.failure_category is None:
@@ -354,46 +389,19 @@ class TribunalOrchestrator:
         run_id: str,
         model: str,
         deadline: float | None,
-    ) -> tuple[str, str, AdvocateOutput | None, str | None, str]:
-        messages = build_advocate_messages(
+    ) -> _ExecutionOutcome:
+        base_messages = build_advocate_messages(
             charge_sheet, profile, assets.advocate_format
         )
-        request = LLMRequest(
+        return await self._execute_with_validation(
             agent_id=profile.agent_id,
             role="advocate",
-            messages=messages,
+            base_messages=base_messages,
             run_id=run_id,
             model=model,
             deadline=deadline,
+            validator=lambda raw: validate_advocate_output(raw, charge_sheet),
         )
-        try:
-            raw = await self.llm_client.complete(request)
-            output = validate_advocate_output(raw, charge_sheet)
-            return profile.agent_id, "succeeded", output, None, utc_now()
-        except OutputValidationError as exc:
-            return (
-                profile.agent_id,
-                "failed",
-                None,
-                sanitize_error(f"validation failed: {exc}"),
-                utc_now(),
-            )
-        except LLMClientError as exc:
-            return (
-                profile.agent_id,
-                "failed",
-                None,
-                sanitize_error(f"execution failed: {exc}"),
-                utc_now(),
-            )
-        except Exception as exc:  # noqa: BLE001 - failures must be recorded
-            return (
-                profile.agent_id,
-                "failed",
-                None,
-                sanitize_error(f"execution failed: {type(exc).__name__}: {exc}"),
-                utc_now(),
-            )
 
     async def _execute_judge(
         self,
@@ -404,67 +412,286 @@ class TribunalOrchestrator:
         run_id: str,
         model: str,
         deadline: float | None,
-    ) -> tuple[str, str, JudgeOutput | None, str | None, str]:
-        messages = build_judge_messages(
+    ) -> _ExecutionOutcome:
+        base_messages = build_judge_messages(
             charge_sheet,
             profile,
             assets.judge_format,
             validated_arguments,
         )
-        request = LLMRequest(
+        return await self._execute_with_validation(
             agent_id=profile.agent_id,
             role="judge",
-            messages=messages,
+            base_messages=base_messages,
             run_id=run_id,
             model=model,
             deadline=deadline,
+            validator=lambda raw: validate_judge_output(raw, charge_sheet),
         )
-        try:
-            raw = await self.llm_client.complete(request)
-            output = validate_judge_output(raw, charge_sheet)
-            return profile.agent_id, "succeeded", output, None, utc_now()
-        except OutputValidationError as exc:
-            return (
-                profile.agent_id,
-                "failed",
-                None,
-                sanitize_error(f"validation failed: {exc}"),
-                utc_now(),
+
+    @staticmethod
+    def _deadline_expired(deadline: float | None) -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    async def _execute_with_validation(
+        self,
+        *,
+        agent_id: str,
+        role: str,
+        base_messages: list[dict[str, str]],
+        run_id: str,
+        model: str,
+        deadline: float | None,
+        validator: Any,
+    ) -> _ExecutionOutcome:
+        samples: list[LLMObservation] = []
+        correction_attempts = 0
+        messages = base_messages
+        last_error: str | None = None
+
+        while True:
+            request = LLMRequest(
+                agent_id=agent_id,
+                role=role,
+                messages=messages,
+                run_id=run_id,
+                model=model,
+                deadline=deadline,
             )
-        except LLMClientError as exc:
-            return (
-                profile.agent_id,
-                "failed",
-                None,
-                sanitize_error(f"execution failed: {exc}"),
-                utc_now(),
+            try:
+                raw = await self.llm_client.complete(request)
+            except LLMMalformedOutputError as exc:
+                sample = self._observation_for(agent_id, run_id)
+                samples.append(sample)
+                last_error = sanitize_error(f"validation failed: {exc}")
+                outcome = self._handle_recoverable_validation_failure(
+                    agent_id=agent_id,
+                    role=role,
+                    base_messages=base_messages,
+                    run_id=run_id,
+                    model=model,
+                    deadline=deadline,
+                    feedback=sanitize_error(str(exc)),
+                    correction_attempts=correction_attempts,
+                    samples=samples,
+                    last_error=last_error,
+                )
+                if isinstance(outcome, _ExecutionOutcome):
+                    return outcome
+                correction_attempts, messages = outcome
+                continue
+            except LLMClientError as exc:
+                samples.append(self._observation_for(agent_id, run_id))
+                error = sanitize_error(f"execution failed: {exc}")
+                return self._failed_outcome(
+                    agent_id=agent_id,
+                    run_id=run_id,
+                    model=model,
+                    error=error,
+                    samples=samples,
+                    correction_attempts=correction_attempts,
+                )
+            except Exception as exc:  # noqa: BLE001 - failures must be recorded
+                samples.append(self._observation_for(agent_id, run_id))
+                error = sanitize_error(
+                    f"execution failed: {type(exc).__name__}: {exc}"
+                )
+                return self._failed_outcome(
+                    agent_id=agent_id,
+                    run_id=run_id,
+                    model=model,
+                    error=error,
+                    samples=samples,
+                    correction_attempts=correction_attempts,
+                )
+
+            samples.append(self._observation_for(agent_id, run_id))
+            try:
+                output = validator(raw)
+            except OutputValidationError as exc:
+                last_error = sanitize_error(f"validation failed: {exc}")
+                outcome = self._handle_recoverable_validation_failure(
+                    agent_id=agent_id,
+                    role=role,
+                    base_messages=base_messages,
+                    run_id=run_id,
+                    model=model,
+                    deadline=deadline,
+                    feedback=sanitize_error(str(exc)),
+                    correction_attempts=correction_attempts,
+                    samples=samples,
+                    last_error=last_error,
+                )
+                if isinstance(outcome, _ExecutionOutcome):
+                    return outcome
+                correction_attempts, messages = outcome
+                continue
+
+            return _ExecutionOutcome(
+                agent_id=agent_id,
+                status="succeeded",
+                output=output,
+                error=None,
+                completed_at=utc_now(),
+                observation=self._cumulative_observation(
+                    agent_id=agent_id,
+                    run_id=run_id,
+                    requested_model=model,
+                    samples=samples,
+                    correction_attempts=correction_attempts,
+                    succeeded=True,
+                ),
             )
-        except Exception as exc:  # noqa: BLE001 - failures must be recorded
-            return (
-                profile.agent_id,
-                "failed",
-                None,
-                sanitize_error(f"execution failed: {type(exc).__name__}: {exc}"),
-                utc_now(),
+
+    def _handle_recoverable_validation_failure(
+        self,
+        *,
+        agent_id: str,
+        role: str,
+        base_messages: list[dict[str, str]],
+        run_id: str,
+        model: str,
+        deadline: float | None,
+        feedback: str,
+        correction_attempts: int,
+        samples: list[LLMObservation],
+        last_error: str,
+    ) -> _ExecutionOutcome | tuple[int, list[dict[str, str]]]:
+        if correction_attempts >= MAX_CORRECTION_ATTEMPTS:
+            error = sanitize_error(
+                f"{last_error} (correction attempts exhausted after "
+                f"{MAX_CORRECTION_ATTEMPTS}; role={role})"
             )
+            return self._failed_outcome(
+                agent_id=agent_id,
+                run_id=run_id,
+                model=model,
+                error=error,
+                samples=samples,
+                correction_attempts=correction_attempts,
+            )
+        if self._deadline_expired(deadline):
+            return self._failed_outcome(
+                agent_id=agent_id,
+                run_id=run_id,
+                model=model,
+                error=(
+                    "execution failed: total execution time budget exceeded "
+                    "before correction attempt"
+                ),
+                samples=samples,
+                correction_attempts=correction_attempts,
+                failure_category="time_budget_exceeded",
+            )
+        next_attempt = correction_attempts + 1
+        messages = build_correction_messages(
+            base_messages,
+            validation_feedback=feedback,
+            correction_attempt=next_attempt,
+            max_correction_attempts=MAX_CORRECTION_ATTEMPTS,
+        )
+        return next_attempt, messages
+
+    def _failed_outcome(
+        self,
+        *,
+        agent_id: str,
+        run_id: str,
+        model: str,
+        error: str,
+        samples: list[LLMObservation],
+        correction_attempts: int,
+        failure_category: str | None = None,
+    ) -> _ExecutionOutcome:
+        return _ExecutionOutcome(
+            agent_id=agent_id,
+            status="failed",
+            output=None,
+            error=error,
+            completed_at=utc_now(),
+            observation=self._cumulative_observation(
+                agent_id=agent_id,
+                run_id=run_id,
+                requested_model=model,
+                samples=samples,
+                correction_attempts=correction_attempts,
+                succeeded=False,
+                failure_category=failure_category,
+            ),
+        )
+
+    @staticmethod
+    def _sum_optional(values: list[Any]) -> Any | None:
+        if not values or any(value is None for value in values):
+            return None
+        return sum(values)
+
+    def _cumulative_observation(
+        self,
+        *,
+        agent_id: str,
+        run_id: str,
+        requested_model: str,
+        samples: list[LLMObservation],
+        correction_attempts: int,
+        succeeded: bool,
+        failure_category: str | None = None,
+    ) -> LLMObservation:
+        if not samples:
+            samples = [self._observation_for(agent_id, run_id)]
+        attempts = sum(max(0, int(sample.attempts)) for sample in samples)
+        actual_model: str | None = None
+        for sample in samples:
+            if sample.actual_model:
+                actual_model = sample.actual_model
+        final_failure_category = None
+        if not succeeded:
+            final_failure_category = (
+                failure_category
+                if failure_category is not None
+                else samples[-1].failure_category
+            )
+        return LLMObservation(
+            agent_id=agent_id,
+            run_id=run_id,
+            requested_model=requested_model,
+            actual_model=actual_model,
+            execution_mode=self.execution_mode,
+            attempts=attempts,
+            correction_attempts=correction_attempts,
+            latency_seconds=self._sum_optional(
+                [sample.latency_seconds for sample in samples]
+            ),
+            prompt_tokens=self._sum_optional(
+                [sample.prompt_tokens for sample in samples]
+            ),
+            completion_tokens=self._sum_optional(
+                [sample.completion_tokens for sample in samples]
+            ),
+            total_tokens=self._sum_optional(
+                [sample.total_tokens for sample in samples]
+            ),
+            cost=self._sum_optional([sample.cost for sample in samples]),
+            failure_category=final_failure_category,
+        )
 
     @staticmethod
     def _merge_statuses(
         existing: list[AgentExecutionStatus],
-        results: list[tuple[str, str, Any, str | None, str]],
+        results: list[_ExecutionOutcome],
     ) -> list[AgentExecutionStatus]:
-        by_id = {result[0]: result for result in results}
+        by_id = {result.agent_id: result for result in results}
         merged: list[AgentExecutionStatus] = []
         for agent in existing:
-            agent_id, status, output, error, completed_at = by_id[agent.agent_id]
-            if status == "succeeded":
+            result = by_id[agent.agent_id]
+            if result.status == "succeeded":
                 merged.append(
                     agent.model_copy(
                         update={
                             "status": "succeeded",
-                            "output": output,
+                            "output": result.output,
                             "error": None,
-                            "completed_at": completed_at,
+                            "completed_at": result.completed_at,
                         }
                     )
                 )
@@ -474,13 +701,12 @@ class TribunalOrchestrator:
                         update={
                             "status": "failed",
                             "output": None,
-                            "error": error or "execution failed",
-                            "completed_at": completed_at,
+                            "error": result.error or "execution failed",
+                            "completed_at": result.completed_at,
                         }
                     )
                 )
         return merged
-
 
 def build_orchestrator(
     storage: SQLiteStorage,

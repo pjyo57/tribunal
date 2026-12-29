@@ -323,6 +323,62 @@ independent seven-agent workflow.
 - Actual received request bytes are enforced, independent of headers.
 - All configuration and model-assignment errors remain sanitized.
 
+## Task 005D — Bounded Same-Model Validation Recovery
+
+Task 005D addresses observed live output validation failures without
+changing the strict validators, independence guarantees, stage
+barriers or either Tribunal version.
+
+### Recovery flow
+
+- `app/orchestrator.py` shares one validation loop for advocates and
+  judges in both versions. An initial response is validated exactly
+  as before with the existing strict Pydantic validators.
+- After an `OutputValidationError` (schema shape, fact IDs, sentence
+  or word limits, verdict values, and so on), or an
+  `LLMMalformedOutputError` produced when the provider completion is
+  empty or not a valid JSON object, the participant receives at most
+  two correction attempts (`MAX_CORRECTION_ATTEMPTS = 2`).
+- Every correction is sent to the same participant with the same
+  assigned model. No substitute model, mock response, truncation or
+  automatic output rewrite is used. Provider execution failures
+  (`LLMClientError` other than malformed model output) still fail
+  immediately without correction.
+- `app/prompts.py` builds a fresh correction request from the
+  participant's original messages plus a sanitized validation-feedback
+  section that asks for one complete corrected JSON object. The
+  previous rejected model response is not replayed and validation
+  feedback is sanitized with the existing credential-redaction helper.
+  Correction messages contain only the participant's own allowed
+  context, preserving advocate/judge independence.
+- Correction requests reuse the existing `LLMRequest` path, client
+  semaphore, provider retry policy and overall deliberation deadline.
+  The orchestrator also checks the deadline before starting a
+  correction and records `time_budget_exceeded` if it has expired.
+- Exhausted corrections produce an explicit failed agent with no
+  output. An advocate failure still prevents all judges from running;
+  an exhausted judge failure still marks the run `incomplete` while
+  preserving other validated verdicts.
+- `LLMMalformedOutputError` is a subclass of `LLMResponseError`, so
+  existing failure-category reporting remains `malformed_response`.
+  Client observations also retain parsed usage/model metadata when a
+  response fails later at JSON output validation.
+
+### Observability and prompts
+
+- `LLMObservation` gains `correction_attempts` (default `0`, so legacy
+  records remain loadable). The orchestrator accumulates provider
+  attempts, latency, prompt/completion/total tokens and cost across the
+  initial attempt and any correction attempts. Token, cost and latency
+  totals are recorded only when every attempt reports the metric;
+  missing metrics remain `null`, never zero. The latest known actual
+  model and final failure category are retained.
+- Common prompts now require agents to distinguish established facts,
+  predictions and assumptions and prohibit unsupported factual claims.
+  Advocate prompts additionally state that the position must be
+  exactly one sentence and that the closing should target 80-100 words
+  with a maximum of 120. Strict validation remains unchanged.
+
 ## Orchestration
 
 `app/orchestrator.py` executes four advocate tasks concurrently with

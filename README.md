@@ -64,6 +64,30 @@ sheet, profiles, prompts, independence rules, evidence traceability and
 output formats. The frontend lets the user select either version and
 displays the server-configured assignments.
 
+Task 005D added bounded same-model validation recovery for the
+observed live validation failures:
+
+- After an output validation failure, a participant gets at most two
+  correction attempts (initial attempt plus two corrections).
+- Corrections use the participant's same assigned model, the same
+  version-specific assignments and the same strict validators; no
+  model substitution, mock fallback, truncation or silent rewriting
+  occurs.
+- Each correction sends sanitized validation feedback and requests one
+  complete corrected JSON response. Participant independence and the
+  advocate-before-judge stage barrier are preserved.
+- Correction attempts share the client concurrency limit, provider
+  retry policy and overall deliberation deadline. Provider failures
+  such as exhausted HTTP 429 retries are not converted into
+  corrections.
+- Observability records `correction_attempts` per participant and
+  cumulative attempts, latency, token usage and cost across attempts
+  where reported; missing metrics remain unknown, not zero.
+- Shared prompts state that position must be exactly one sentence,
+  closing targets 80-100 words with a maximum of 120, and agents must
+  distinguish facts, predictions and assumptions without introducing
+  unsupported factual claims.
+
 Live OpenRouter calls, deployment and Git commit/push remain outside
 the current task scope. Genuine live model execution with real
 credentials remains unverified. Live outputs are genuine model outputs
@@ -155,10 +179,10 @@ Task 005B hardening additionally enforces:
   resolved configuration consistently for assets, database, limits and
   capacity.
 
-No real API calls were made during Tasks 005, 005B or 005C; automated
-tests use HTTPX `MockTransport` with synthetic credentials and
-simulated responses. The test suite is isolated from the local `.env`
-file.
+No real API calls were made during Tasks 005, 005B, 005C or 005D;
+automated tests use HTTPX `MockTransport` with synthetic credentials
+and simulated responses. The test suite is isolated from the local
+`.env` file.
 
 ## Local Application Setup
 
@@ -249,8 +273,9 @@ Task 005B and Task 005C added endpoint security, explicit run-scoped
 observability, a complete-deliberation deadline, provider response
 and usage validation, server-side model configuration, both Tribunal
 versions, deliberation capacity limits, actual request-size
-enforcement and configuration hardening. The full suite passes with
-166 tests, including with private course assets temporarily absent.
+enforcement and configuration hardening. Task 005D added bounded
+same-model validation recovery with correction observability and
+strengthened prompts. The full suite passes with 179 tests.
 
 ## Documentation
 

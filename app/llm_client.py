@@ -60,6 +60,10 @@ class LLMResponseError(LLMClientError):
     pass
 
 
+class LLMMalformedOutputError(LLMResponseError):
+    """Provider returned a response whose model output could not be used."""
+
+
 @dataclass(frozen=True)
 class LLMRequest:
     agent_id: str
@@ -160,7 +164,7 @@ def extract_json_payload(text: str) -> dict[str, Any]:
     extracted value must be a JSON object.
     """
     if not isinstance(text, str) or not text.strip():
-        raise LLMResponseError("provider returned an empty completion")
+        raise LLMMalformedOutputError("provider returned an empty completion")
     candidate = text.strip()
     try:
         payload = json.loads(candidate)
@@ -168,15 +172,19 @@ def extract_json_payload(text: str) -> dict[str, Any]:
         start = candidate.find("{")
         end = candidate.rfind("}")
         if start == -1 or end <= start:
-            raise LLMResponseError("provider completion is not valid JSON") from None
+            raise LLMMalformedOutputError(
+                "provider completion is not valid JSON"
+            ) from None
         try:
             payload = json.loads(candidate[start : end + 1])
         except json.JSONDecodeError as exc:
-            raise LLMResponseError(
+            raise LLMMalformedOutputError(
                 "provider completion is not valid JSON"
             ) from exc
     if not isinstance(payload, dict):
-        raise LLMResponseError("provider completion must be a JSON object")
+        raise LLMMalformedOutputError(
+            "provider completion must be a JSON object"
+        )
     return payload
 
 
@@ -547,7 +555,7 @@ class OpenRouterLLMClient(LLMClient):
             requested_model=requested_model,
             run_id=run_id,
         )
-        state: dict[str, int] = {}
+        state: dict[str, Any] = {}
         try:
             await self._acquire_slot(deadline)
             try:
@@ -556,23 +564,14 @@ class OpenRouterLLMClient(LLMClient):
                         request, deadline, state, requested_model
                     )
                 )
-                observation.actual_model = actual_model
-                observation.model_mismatch = (
-                    None
-                    if actual_model is None
-                    else actual_model != requested_model
+                self._apply_response_metadata(
+                    observation,
+                    requested_model=requested_model,
+                    actual_model=actual_model,
+                    usage=usage,
                 )
                 observation.attempts = attempts
                 observation.latency_seconds = time.monotonic() - started
-                if usage is not None:
-                    if usage.get("prompt_tokens") is not None:
-                        observation.prompt_tokens = usage["prompt_tokens"]
-                    if usage.get("completion_tokens") is not None:
-                        observation.completion_tokens = usage["completion_tokens"]
-                    if usage.get("total_tokens") is not None:
-                        observation.total_tokens = usage["total_tokens"]
-                    if usage.get("cost") is not None:
-                        observation.cost = usage["cost"]
                 self._record_observation(observation, run_id)
                 return text
             finally:
@@ -581,8 +580,35 @@ class OpenRouterLLMClient(LLMClient):
             observation.attempts = state.get("attempts", 1)
             observation.latency_seconds = time.monotonic() - started
             observation.failure_category = failure_category_for_error(exc)
+            self._apply_response_metadata(
+                observation,
+                requested_model=requested_model,
+                actual_model=state.get("actual_model"),
+                usage=state.get("usage"),
+            )
             self._record_observation(observation, run_id)
             raise
+
+    @staticmethod
+    def _apply_response_metadata(
+        observation: LLMObservation,
+        *,
+        requested_model: str,
+        actual_model: Any,
+        usage: Any,
+    ) -> None:
+        if isinstance(actual_model, str) and actual_model:
+            observation.actual_model = actual_model
+            observation.model_mismatch = actual_model != requested_model
+        if isinstance(usage, dict):
+            if usage.get("prompt_tokens") is not None:
+                observation.prompt_tokens = usage["prompt_tokens"]
+            if usage.get("completion_tokens") is not None:
+                observation.completion_tokens = usage["completion_tokens"]
+            if usage.get("total_tokens") is not None:
+                observation.total_tokens = usage["total_tokens"]
+            if usage.get("cost") is not None:
+                observation.cost = usage["cost"]
 
     async def _acquire_slot(self, deadline: float) -> None:
         remaining = deadline - time.monotonic()
@@ -603,7 +629,7 @@ class OpenRouterLLMClient(LLMClient):
         self,
         request: LLMRequest,
         deadline: float,
-        state: dict[str, int],
+        state: dict[str, Any],
         requested_model: str,
     ) -> tuple[str, dict[str, Any] | None, str | None, int]:
         body = self._build_body(request, requested_model)
@@ -663,6 +689,8 @@ class OpenRouterLLMClient(LLMClient):
             if status in _RETRYABLE_REDIRECT_STATUS or not (200 <= status < 300):
                 raise self._http_status_error(status)
             text, usage, actual_model = self._parse_response(response)
+            state["usage"] = usage
+            state["actual_model"] = actual_model
             # The completion must be structured JSON; malformed output is
             # an explicit failure, never a silent mock fallback.
             extract_json_payload(text)
@@ -748,7 +776,9 @@ class OpenRouterLLMClient(LLMClient):
                     parts.append(part["text"])
             content = "".join(parts)
         if not isinstance(content, str) or not content.strip():
-            raise LLMResponseError("provider response has empty message content")
+            raise LLMMalformedOutputError(
+                "provider response has empty message content"
+            )
         usage_raw = payload.get("usage")
         usage: dict[str, Any] | None = None
         if isinstance(usage_raw, dict):

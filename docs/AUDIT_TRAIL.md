@@ -1046,3 +1046,27 @@ Remaining limitations:
 
 Genuine live verification of the recovery implementation
 remains pending.
+
+### Final genuine live verification (2026-12-29)
+
+Both Tribunal versions completed on the latest build.
+
+Version 1:
+7f4f5f0e-c41b-46b2-a3a5-86186d2bd0a6
+
+Version 2:
+7986a535-a6df-4df6-a7d3-f9c1a6b6ec93
+
+Verified all seven participant outputs in each version.
+Verified actual model diversity of one and seven respectively.
+
+Version 2 demonstrated genuine validation recovery:
+Judges A and C each completed after one same-model correction.
+
+Compared provider-reported usage, costs, attempts,
+execution duration and independent verdicts.
+
+Full results: docs/LIVE_EVALUATION.md.
+
+Local implementation and live verification complete.
+Public deployment and submission remain pending.

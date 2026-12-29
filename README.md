@@ -110,6 +110,10 @@ deliberation workflow:
   replacing existing assets.
 - Deployment documentation, free-hosting limitations and synthetic
   provisioning regression tests were added.
+- Task 006B pins the exact model assignments and reliability settings
+  from the successful genuine live evaluations in `render.yaml`, keeps
+  the secret declarations unchanged and hardens provisioning backup
+  restoration so failed installs preserve the previous assets.
 
 ## Live OpenRouter Mode (Simulated Only)
 
@@ -287,6 +291,23 @@ fails, successful judge outputs remain visible and the run is marked
 - Private assets are extracted at startup into `assets/private` from the
   Render secret file path configured by `TRIBUNAL_ASSET_ARCHIVE_FILE`
   (`/etc/secrets/tribunal-assets.zip.b64` in `render.yaml`).
+- `render.yaml` pins the exact model assignments and reliability settings
+  from the successful genuine live evaluations recorded in
+  `docs/LIVE_EVALUATION.md`:
+  - Version 1: `deepseek/deepseek-v4.1-flash` for all seven participants.
+  - Version 2: Jon Snow `deepseek/deepseek-v4.1-flash`;
+    Tyrion Lannister `qwen/qwen3.7-flash`;
+    Daenerys Targaryen `google/gemma-4-31b-it`;
+    Grey Worm `nvidia/nemotron-3.5-lightning`;
+    Judge A `openai/gpt-oss-20b`;
+    Judge B `mistralai/mistral-small-3.2-24b-instruct`;
+    Judge C `z-ai/glm-5.3-flash`.
+  - `TRIBUNAL_LLM_TIMEOUT=180`, `TRIBUNAL_LLM_MAX_RETRIES=1`,
+    `TRIBUNAL_LLM_MAX_CONCURRENCY=1`,
+    `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=900`,
+    `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS=8192`,
+    `TRIBUNAL_API_MAX_CONCURRENT_RUNS=1` and
+    `TRIBUNAL_API_MAX_QUEUED_RUNS=0`.
 
 ### Exact Render Setup
 
@@ -305,9 +326,10 @@ fails, successful judge outputs remain visible and the run is marked
      it is never embedded in frontend source code.
 
    Do not put either value in `render.yaml`, `.env.example` or Git.
-   Other live-mode reliability and capacity limits keep their documented
-   defaults; override them in Render's Environment settings only if
-   needed.
+   The verified model assignments, timeout, retry, concurrency, total
+   time budget, completion-token and deliberation-capacity settings are
+   already pinned in `render.yaml`; change them only deliberately after
+   re-verification.
 
 3. On a trusted local machine with the private assets present, create
    the base64 archive without adding it to Git:
@@ -340,7 +362,11 @@ fails, successful judge outputs remain visible and the run is marked
    into a temporary staging directory, validated through the normal
    `AssetLoader`/Pydantic schemas, then atomically installed into
    `TRIBUNAL_ASSET_DIR`. Provisioning failure aborts application startup
-   without partially replacing existing assets.
+   without partially replacing existing assets. If installing the new
+   assets fails, the previous target is restored. If that restoration
+   also fails, the previous assets are kept in the hidden backup
+   directory beside the target rather than deleted, so they remain
+   available for recovery.
 
 5. Deploy the service. Verify `GET /health` returns HTTP 200 and
    `GET /api/cases` lists the provisioned case. Open the deployed URL,
@@ -353,7 +379,8 @@ fails, successful judge outputs remain visible and the run is marked
 - **Cold starts:** Render free services can spin down after inactivity,
   so the first request or run after idling can be slow while the service
   restarts. Long live deliberations remain bounded by the configured
-  300-second total time budget and platform request behavior.
+  900-second total time budget in `render.yaml` and platform request
+  behavior.
 - **Ephemeral SQLite history:** The free service has no persistent disk.
   Run history stored in SQLite at `data/tribunal.db` can disappear on
   restart, redeploy or spin-down. Treat run history as ephemeral.
@@ -387,8 +414,11 @@ enforcement and configuration hardening. Task 005D added bounded
 same-model validation recovery with correction observability and
 strengthened prompts. Task 006 added secure Render deployment
 configuration and private asset provisioning tests using synthetic
-archives only. The full suite passes with 217 tests. No deployment or
-private asset upload occurred during Task 006.
+archives only. Task 006B pinned the verified live model assignments and
+reliability settings in `render.yaml`, added deployment configuration
+regression tests and hardened provisioning backup restoration on failed
+installs and restores. The full suite passes with 222 tests. No
+deployment or private asset upload occurred during Tasks 006 or 006B.
 
 ## Documentation
 

@@ -1138,3 +1138,72 @@ core deliberation workflow or accessing real credentials/assets.
 - The shared live access token and in-process rate/capacity limits are
   coarse protections, not multi-user authentication or distributed rate
   limiting.
+
+
+## Task 006B — Final deployment configuration (2026-12-29)
+
+### Intent
+
+Preserve the exact model assignments and reliability settings from the
+successful genuine live evaluations in `render.yaml`, update deployment
+tests and documentation, and review backup restoration safety in private
+asset provisioning without touching the deliberation workflow, secrets
+or external services.
+
+### Decisions and Assumptions
+
+- Successful live evaluations in `docs/LIVE_EVALUATION.md` define the
+  deployment model assignments: Version 1 uses
+  `deepseek/deepseek-v4.1-flash` for all participants; Version 2 uses
+  seven distinct models including `nvidia/nemotron-3.5-lightning` for
+  Grey Worm (which intentionally overrides the built-in default in
+  deployment).
+- Reliability and capacity settings from those evaluations are pinned in
+  `render.yaml`: timeout 180, retries 1, concurrency 1, total time budget
+  900, maximum completion tokens 8192, maximum concurrent runs 1 and
+  maximum queued runs 0.
+- Existing secret declarations (`sync: false` for `OPENROUTER_API_KEY`
+  and `TRIBUNAL_LIVE_ACCESS_TOKEN`) and startup provisioning remain
+  unchanged.
+- Backup restoration is fail-safe: the previous target backup is removed
+  only after a successful new installation. If install rename fails, the
+  backup is restored; if that restoration also fails, the backup is
+  retained for recovery instead of being deleted during cleanup. Backup
+  or install rename failures are reported as sanitized
+  `AssetProvisioningError` messages.
+
+### Actions
+
+- Updated `render.yaml` with exact Version 1/Version 2 model assignments
+  and reliability/capacity settings.
+- Hardened `app/provision_assets.py` backup and restore error paths.
+- Updated `tests/test_deployment_provisioning.py` to assert exact
+  deployment values, resolved configuration and secret declarations, and
+  added synthetic filesystem failure regressions for successful restore,
+  failed restore preserving the backup, and failed backup move preserving
+  the existing target.
+- Updated `README.md`, `AGENTS.md`, `docs/DESIGN.md`,
+  `docs/VERIFICATION.md` and this audit trail.
+
+### Verification
+
+- `.venv/bin/pytest -q`: 222 passed, 2 pre-existing dependency
+  deprecation warnings in 7.92s.
+- `.venv/bin/python -m compileall -q app tests scripts`: successful, no
+  output.
+- `node --check frontend/app.js`: successful, no output.
+- `git diff --check`: successful, no output.
+- No real `.env` read, real credential access, private asset upload,
+  external API call, Render deployment, commit or push occurred. Tests
+  used synthetic assets and simulated filesystem failures only.
+
+### Remaining Limitations
+
+- Public deployment and independent verification of the deployed service
+  remain pending human action.
+- Genuine live execution in the deployed Render environment remains
+  unverified; the pinned settings reflect the local successful live
+  evaluations recorded in `docs/LIVE_EVALUATION.md`.
+- If restoration of a previous asset backup fails, the backup remains on
+  disk beside the target for manual recovery; the error is surfaced and
+  startup still fails closed.

@@ -197,10 +197,20 @@ Completed:
   Python compilation, JavaScript syntax and Git diff checks passed. No
   real credentials, `.env` reads, private asset uploads, external API
   calls, deployment, commit or push occurred.
+- Task 006B pinned the exact model assignments and reliability settings
+  from the successful genuine live evaluations in `render.yaml`,
+  preserved secret declarations and provisioning, hardened private asset
+  backup restoration on install/restore failure, and updated deployment
+  tests and documentation. No deliberation workflow changes were made.
+- Task 006B automated tests executed: 222 passed, including 5 new
+  deployment configuration and backup recovery regressions using
+  synthetic assets only; Python compilation, JavaScript syntax and Git
+  diff checks passed. No real credentials, `.env` reads, private asset
+  uploads, external API calls, deployment, commit or push occurred.
 
 Pending:
 
-- Human review of Task 005B, Task 005C, Task 005D and Task 006
+- Human review of Task 005B, Task 005C, Task 005D, Task 006 and Task 006B
   working-tree changes and approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
@@ -217,12 +227,12 @@ Pending:
 
 ## Current Development Goal
 
-Review and verify Task 006 secure Render deployment preparation
-together with the previously completed Task 005B/005C/005D live
-hardening, bounded recovery, both Tribunal versions, documentation
-and tests before public deployment. Genuine live re-execution after
-recovery and the deployed environment remain pending independent
-human verification.
+Review and verify Task 006/006B secure Render deployment preparation
+and verified live configuration together with the previously completed
+Task 005B/005C/005D live hardening, bounded recovery, both Tribunal
+versions, documentation and tests before public deployment. Genuine live
+re-execution after recovery and the deployed environment remain pending
+independent human verification.
 
 ## Task 003 — Backend Implementation
 
@@ -275,3 +285,27 @@ or invalid assets, startup integration and Render/Git ignore settings.
 Public deployment, secret upload, real credentials, external calls,
 commit and push remain pending human action. Free hosting limitations
 are documented in `README.md`.
+
+
+## Task 006B — Final Deployment Configuration
+
+Task 006B instructions: docs/agent_tasks/006b_deployment_configuration.md
+
+Task 006B pins the exact assignments from the successful genuine live
+evaluations in `render.yaml`: Version 1 uses
+`deepseek/deepseek-v4.1-flash`; Version 2 assigns
+`deepseek/deepseek-v4.1-flash`, `qwen/qwen3.7-flash`,
+`google/gemma-4-31b-it`, `nvidia/nemotron-3.5-lightning`,
+`openai/gpt-oss-20b`, `mistralai/mistral-small-3.2-24b-instruct` and
+`z-ai/glm-5.3-flash` to the seven official participants. It also pins
+timeout 180 seconds, retries 1, concurrency 1, total time budget 900
+seconds, maximum completion tokens 8192, maximum concurrent runs 1 and
+maximum queued runs 0. Secret declarations remain `sync: false`.
+
+Private asset provisioning backup handling was hardened: failed installs
+restore the previous target, and if restoration itself fails the backup
+is retained for recovery instead of being deleted. Deployment tests
+verify exact deployment values, resolved configuration, secret
+declarations and simulated backup recovery failures. The deliberation
+workflow was not modified. No real credentials, `.env` reads, private
+asset uploads, external API calls, deployment, commit or push occurred.

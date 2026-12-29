@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import stat
 import warnings
 import zipfile
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import app.provision_assets as provision_assets_module
 from app.asset_loader import AssetLoader
 from app.config import load_config
 from app.llm_client import MockLLMClient
@@ -73,6 +75,54 @@ def _replace_entry(
     entries: list[tuple[str, bytes]], name: str, data: bytes
 ) -> list[tuple[str, bytes]]:
     return [(entry_name, data if entry_name == name else value) for entry_name, value in entries]
+
+
+def _parse_render_env(render_config: str) -> dict[str, dict[str, str]]:
+    entries: dict[str, dict[str, str]] = {}
+    current: str | None = None
+    for raw_line in render_config.splitlines():
+        line = raw_line.strip()
+        if line.startswith("- key:"):
+            current = line.partition(":")[2].strip()
+            entries[current] = {}
+        elif current and line.startswith("value:"):
+            value = line.partition(":")[2].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            entries[current]["value"] = value
+        elif current and line.startswith("sync:"):
+            entries[current]["sync"] = line.partition(":")[2].strip()
+    return entries
+
+
+VERIFIED_RENDER_VALUES = {
+    "TRIBUNAL_VERSION1_MODEL": "deepseek/deepseek-v4.1-flash",
+    "TRIBUNAL_VERSION2_MODEL_JON_SNOW": "deepseek/deepseek-v4.1-flash",
+    "TRIBUNAL_VERSION2_MODEL_TYRION_LANNISTER": "qwen/qwen3.7-flash",
+    "TRIBUNAL_VERSION2_MODEL_DAENERYS_TARGARYEN": "google/gemma-4-31b-it",
+    "TRIBUNAL_VERSION2_MODEL_GREY_WORM": "nvidia/nemotron-3.5-lightning",
+    "TRIBUNAL_VERSION2_MODEL_JUDGE_A": "openai/gpt-oss-20b",
+    "TRIBUNAL_VERSION2_MODEL_JUDGE_B": "mistralai/mistral-small-3.2-24b-instruct",
+    "TRIBUNAL_VERSION2_MODEL_JUDGE_C": "z-ai/glm-5.3-flash",
+    "TRIBUNAL_LLM_TIMEOUT": "180",
+    "TRIBUNAL_LLM_MAX_RETRIES": "1",
+    "TRIBUNAL_LLM_MAX_CONCURRENCY": "1",
+    "TRIBUNAL_LLM_TOTAL_TIME_BUDGET": "900",
+    "TRIBUNAL_LLM_MAX_COMPLETION_TOKENS": "8192",
+    "TRIBUNAL_API_MAX_CONCURRENT_RUNS": "1",
+    "TRIBUNAL_API_MAX_QUEUED_RUNS": "0",
+}
+
+
+VERIFIED_RENDER_V2_MODELS = {
+    "jon_snow": "deepseek/deepseek-v4.1-flash",
+    "tyrion_lannister": "qwen/qwen3.7-flash",
+    "daenerys_targaryen": "google/gemma-4-31b-it",
+    "grey_worm": "nvidia/nemotron-3.5-lightning",
+    "judge_a": "openai/gpt-oss-20b",
+    "judge_b": "mistralai/mistral-small-3.2-24b-instruct",
+    "judge_c": "z-ai/glm-5.3-flash",
+}
 
 
 def test_provision_assets_decodes_validates_and_installs(tmp_path: Path) -> None:
@@ -359,6 +409,91 @@ def test_provision_assets_rejects_unsafe_target(tmp_path: Path) -> None:
         provision_assets(secret, symlink_target)
 
 
+def test_provision_assets_restores_previous_target_on_install_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = _synthetic_entries(tmp_path)
+    secret = _secret_from_entries(tmp_path / "assets.zip.b64", entries)
+    target = tmp_path / "private"
+    target.mkdir()
+    marker = target / "marker.json"
+    marker.write_text("{}", encoding="utf-8")
+    real_rename = os.rename
+
+    def failing_rename(source: object, destination: object) -> None:
+        if Path(source).name.startswith(".private.provision-"):
+            raise OSError("simulated install failure")
+        real_rename(source, destination)
+
+    monkeypatch.setattr(provision_assets_module.os, "rename", failing_rename)
+
+    with pytest.raises(AssetProvisioningError):
+        provision_assets(secret, target)
+
+    assert marker.read_text(encoding="utf-8") == "{}"
+    assert list(target.iterdir()) == [marker]
+    assert not list(tmp_path.glob(".private.backup-*"))
+    assert not list(tmp_path.glob(".private.provision-*"))
+
+
+def test_provision_assets_preserves_backup_when_restore_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = _synthetic_entries(tmp_path)
+    secret = _secret_from_entries(tmp_path / "assets.zip.b64", entries)
+    target = tmp_path / "private"
+    target.mkdir()
+    marker = target / "marker.json"
+    marker.write_text("{}", encoding="utf-8")
+    real_rename = os.rename
+
+    def failing_rename(source: object, destination: object) -> None:
+        name = Path(source).name
+        if name.startswith(".private.provision-"):
+            raise OSError("simulated install failure")
+        if name.startswith(".private.backup-"):
+            raise OSError("simulated restore failure")
+        real_rename(source, destination)
+
+    monkeypatch.setattr(provision_assets_module.os, "rename", failing_rename)
+
+    with pytest.raises(AssetProvisioningError, match="could not be restored"):
+        provision_assets(secret, target)
+
+    backups = list(tmp_path.glob(".private.backup-*"))
+    assert len(backups) == 1
+    assert (backups[0] / "marker.json").read_text(encoding="utf-8") == "{}"
+    assert not target.exists()
+    assert not list(tmp_path.glob(".private.provision-*"))
+
+
+def test_provision_assets_preserves_target_when_backup_move_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = _synthetic_entries(tmp_path)
+    secret = _secret_from_entries(tmp_path / "assets.zip.b64", entries)
+    target = tmp_path / "private"
+    target.mkdir()
+    marker = target / "marker.json"
+    marker.write_text("{}", encoding="utf-8")
+    real_rename = os.rename
+
+    def failing_rename(source: object, destination: object) -> None:
+        if Path(source) == target:
+            raise OSError("simulated backup failure")
+        real_rename(source, destination)
+
+    monkeypatch.setattr(provision_assets_module.os, "rename", failing_rename)
+
+    with pytest.raises(AssetProvisioningError):
+        provision_assets(secret, target)
+
+    assert marker.read_text(encoding="utf-8") == "{}"
+    assert list(target.iterdir()) == [marker]
+    assert not list(tmp_path.glob(".private.backup-*"))
+    assert not list(tmp_path.glob(".private.provision-*"))
+
+
 def test_config_resolves_archive_file_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -447,10 +582,54 @@ def test_render_configuration_uses_secure_free_single_worker_setup() -> None:
     assert "healthCheckPath: /health" in render_config
     assert "TRIBUNAL_ASSET_ARCHIVE_FILE" in render_config
     assert "/etc/secrets/tribunal-assets.zip.b64" in render_config
-    assert "OPENROUTER_API_KEY" in render_config
-    assert "TRIBUNAL_LIVE_ACCESS_TOKEN" in render_config
-    assert render_config.count("sync: false") >= 2
+    env = _parse_render_env(render_config)
+    assert env["OPENROUTER_API_KEY"] == {"sync": "false"}
+    assert env["TRIBUNAL_LIVE_ACCESS_TOKEN"] == {"sync": "false"}
     assert "sk-" not in render_config
+
+
+def test_render_configuration_preserves_verified_live_settings() -> None:
+    render_config = (ROOT_DIR / "render.yaml").read_text(encoding="utf-8")
+    env = _parse_render_env(render_config)
+
+    for key, expected_value in VERIFIED_RENDER_VALUES.items():
+        assert env[key].get("value") == expected_value
+        assert "sync" not in env[key]
+
+    assert "OPENROUTER_API_KEY" not in VERIFIED_RENDER_VALUES
+    assert "TRIBUNAL_LIVE_ACCESS_TOKEN" not in VERIFIED_RENDER_VALUES
+    assert "value" not in env["OPENROUTER_API_KEY"]
+    assert "value" not in env["TRIBUNAL_LIVE_ACCESS_TOKEN"]
+
+
+def test_render_configuration_loads_verified_models_and_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render_config = (ROOT_DIR / "render.yaml").read_text(encoding="utf-8")
+    env = _parse_render_env(render_config)
+
+    for key, entry in env.items():
+        if "value" in entry:
+            monkeypatch.setenv(key, entry["value"])
+        elif key in ("OPENROUTER_API_KEY", "TRIBUNAL_LIVE_ACCESS_TOKEN"):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("TRIBUNAL_LLM_MODE", "mock")
+    monkeypatch.setenv("TRIBUNAL_DB_PATH", str(tmp_path / "render.db"))
+    monkeypatch.setenv("TRIBUNAL_ASSET_DIR", str(tmp_path / "assets"))
+
+    config = load_config()
+
+    assert config.llm_settings.version1_model == (
+        VERIFIED_RENDER_VALUES["TRIBUNAL_VERSION1_MODEL"]
+    )
+    assert config.llm_settings.version2_models == VERIFIED_RENDER_V2_MODELS
+    assert config.llm_settings.timeout == 180.0
+    assert config.llm_settings.max_retries == 1
+    assert config.llm_settings.max_concurrency == 1
+    assert config.llm_settings.total_time_budget == 900.0
+    assert config.llm_settings.max_completion_tokens == 8192
+    assert config.api_max_concurrent_deliberations == 1
+    assert config.api_max_queued_deliberations == 0
 
 
 def test_gitignore_excludes_deployment_secrets_assets_and_databases() -> None:

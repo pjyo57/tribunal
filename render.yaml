@@ -19,6 +19,36 @@ services:
         value: /etc/secrets/tribunal-assets.zip.b64
       - key: TRIBUNAL_DB_PATH
         value: data/tribunal.db
+      - key: TRIBUNAL_VERSION1_MODEL
+        value: deepseek/deepseek-v4.1-flash
+      - key: TRIBUNAL_VERSION2_MODEL_JON_SNOW
+        value: deepseek/deepseek-v4.1-flash
+      - key: TRIBUNAL_VERSION2_MODEL_TYRION_LANNISTER
+        value: qwen/qwen3.7-flash
+      - key: TRIBUNAL_VERSION2_MODEL_DAENERYS_TARGARYEN
+        value: google/gemma-4-31b-it
+      - key: TRIBUNAL_VERSION2_MODEL_GREY_WORM
+        value: nvidia/nemotron-3.5-lightning
+      - key: TRIBUNAL_VERSION2_MODEL_JUDGE_A
+        value: openai/gpt-oss-20b
+      - key: TRIBUNAL_VERSION2_MODEL_JUDGE_B
+        value: mistralai/mistral-small-3.2-24b-instruct
+      - key: TRIBUNAL_VERSION2_MODEL_JUDGE_C
+        value: z-ai/glm-5.3-flash
+      - key: TRIBUNAL_LLM_TIMEOUT
+        value: "180"
+      - key: TRIBUNAL_LLM_MAX_RETRIES
+        value: "1"
+      - key: TRIBUNAL_LLM_MAX_CONCURRENCY
+        value: "1"
+      - key: TRIBUNAL_LLM_TOTAL_TIME_BUDGET
+        value: "900"
+      - key: TRIBUNAL_LLM_MAX_COMPLETION_TOKENS
+        value: "8192"
+      - key: TRIBUNAL_API_MAX_CONCURRENT_RUNS
+        value: "1"
+      - key: TRIBUNAL_API_MAX_QUEUED_RUNS
+        value: "0"
       - key: OPENROUTER_API_KEY
         sync: false
       - key: TRIBUNAL_LIVE_ACCESS_TOKEN

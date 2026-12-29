@@ -1172,3 +1172,101 @@ authored synthetic assets and synthetic secret archives only:
 - Render free hosting remains subject to cold starts, ephemeral SQLite
   run history, limited CPU/memory and single-worker operation; live runs
   remain subject to OpenRouter availability and rate limits.
+
+
+## Task 006B — Final Deployment Configuration
+
+Date: 2026-12-29
+
+### Scope Implemented and Verified
+
+- `render.yaml` now pins the exact model assignments from the successful
+  genuine live evaluations in `docs/LIVE_EVALUATION.md`:
+  - `TRIBUNAL_VERSION1_MODEL=deepseek/deepseek-v4.1-flash`.
+  - Version 2: Jon Snow `deepseek/deepseek-v4.1-flash`;
+    Tyrion Lannister `qwen/qwen3.7-flash`;
+    Daenerys Targaryen `google/gemma-4-31b-it`;
+    Grey Worm `nvidia/nemotron-3.5-lightning`;
+    Judge A `openai/gpt-oss-20b`;
+    Judge B `mistralai/mistral-small-3.2-24b-instruct`;
+    Judge C `z-ai/glm-5.3-flash`.
+- Reliability and capacity settings pinned in `render.yaml`:
+  `TRIBUNAL_LLM_TIMEOUT=180`, `TRIBUNAL_LLM_MAX_RETRIES=1`,
+  `TRIBUNAL_LLM_MAX_CONCURRENCY=1`,
+  `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=900`,
+  `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS=8192`,
+  `TRIBUNAL_API_MAX_CONCURRENT_RUNS=1` and
+  `TRIBUNAL_API_MAX_QUEUED_RUNS=0`.
+- Existing `sync: false` secret declarations for `OPENROUTER_API_KEY`
+  and `TRIBUNAL_LIVE_ACCESS_TOKEN`, and startup provisioning, are
+  preserved. No values are committed.
+- `app/provision_assets.py` backup restoration was hardened. The
+  previous target is removed only after successful installation. If the
+  staged install rename fails, the previous target is restored. If that
+  restoration fails, the backup directory is retained for recovery
+  instead of being deleted by cleanup. Backup-move, install-move and
+  restore failures surface as sanitized `AssetProvisioningError`
+  messages. The core deliberation workflow was not modified.
+
+### Commands and Actual Results
+
+1. Full automated suite:
+
+   ```bash
+   .venv/bin/pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   222 passed, 2 warnings in 7.92s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry import and
+   Starlette TestClient/httpx compatibility).
+
+2. Python compilation, JavaScript syntax and Git whitespace checks:
+
+   ```bash
+   .venv/bin/python -m compileall -q app tests scripts
+   node --check frontend/app.js
+   git diff --check
+   ```
+
+   Actual result: all commands exited successfully with no output.
+
+### Automated Coverage Added or Updated in Task 006B
+
+`tests/test_deployment_provisioning.py` was updated with 5 additional
+tests (222 total):
+
+- Existence of the exact verified deployment model assignments and
+  reliability/capacity values in `render.yaml`, without `sync` values on
+  pinned settings.
+- Exact `sync: false` secret declarations for `OPENROUTER_API_KEY` and
+  `TRIBUNAL_LIVE_ACCESS_TOKEN` with no committed values.
+- Resolving the parsed `render.yaml` values through `load_config()` and
+  verifying the Version 1 model, seven Version 2 participant models,
+  timeout, retries, concurrency, total time budget, maximum completion
+  tokens and concurrent/queued run limits.
+- Provisioning failure during install restoring the previous target and
+  cleaning staging/backup artifacts.
+- Provisioning restoration failure preserving the backup directory with
+  the previous assets while cleaning staging and failing closed.
+- Provisioning backup-move failure preserving the existing target and
+  cleaning staging.
+
+### Limitations and Distinctions
+
+- All verification used synthetic assets, synthetic temporary paths and
+  simulated filesystem failures. No real `.env` file, credential or
+  private course asset was read or uploaded, no external API call was
+  made, and no Render deployment, commit or push occurred.
+- The successful live evaluation settings are pinned, but genuine live
+  re-execution on the deployed Render service remains pending
+  independent human verification.
+- If backup restoration itself fails, the previous assets remain in a
+  hidden backup directory beside the target for manual recovery; startup
+  fails closed and the failure is surfaced as a sanitized provisioning
+  error.

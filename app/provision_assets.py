@@ -270,6 +270,7 @@ def provision_assets(
         tempfile.mkdtemp(prefix=f".{target.name}.provision-", dir=target.parent)
     )
     backup: Path | None = None
+    installed = False
     try:
         _write_staging(files, staging)
         loader = AssetLoader(staging)
@@ -288,14 +289,27 @@ def provision_assets(
 
         if target.exists():
             backup = target.parent / f".{target.name}.backup-{uuid.uuid4().hex}"
-            os.rename(target, backup)
+            try:
+                os.rename(target, backup)
+            except OSError:
+                backup = None
+                raise _fail(
+                    "Private asset provisioning could not replace existing assets."
+                ) from None
         try:
             os.rename(staging, target)
         except OSError:
             if backup is not None and backup.exists() and not target.exists():
-                os.rename(backup, target)
+                try:
+                    os.rename(backup, target)
+                except OSError:
+                    raise _fail(
+                        "Private asset provisioning failed and previous assets "
+                        "could not be restored."
+                    ) from None
                 backup = None
             raise _fail("Private asset provisioning could not install assets.") from None
+        installed = True
 
         result = ProvisioningResult(
             target_dir=target,
@@ -307,7 +321,7 @@ def provision_assets(
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        if backup is not None and backup.exists():
+        if installed and backup is not None and backup.exists():
             shutil.rmtree(backup, ignore_errors=True)
 
 

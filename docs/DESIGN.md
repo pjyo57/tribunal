@@ -432,8 +432,12 @@ Provisioning is bounded and fail-closed:
 - Validated bytes are written only to a temporary staging directory
   beside the target, then validated with the existing `AssetLoader` and
   strict Pydantic schemas. On success the target directory is replaced
-  atomically (with restore on rename failure); on any failure the staging
-  directory is removed and the existing target is left untouched.
+  atomically; the previous target is renamed to a hidden backup and only
+  removed after the new target is installed. If installing the staged
+  directory fails, the previous target is restored from the backup. If
+  that restoration also fails, the backup is retained for manual
+  recovery instead of being deleted. On any failure the staging
+  directory is removed.
 - Provisioning errors raise `AssetProvisioningError` (a subclass of
   `AssetConfigurationError`) and abort application startup with sanitized
   messages. Local development without `TRIBUNAL_ASSET_ARCHIVE_FILE`
@@ -443,6 +447,35 @@ Provisioning is bounded and fail-closed:
 `*.zip` and `*.b64`. `README.md` documents exact Render setup and free
 hosting limitations (cold starts, ephemeral SQLite history, provider
 availability and rate limits).
+
+### Task 006B — Verified deployment configuration
+
+Task 006B pins the successful genuine live-evaluation configuration in
+`render.yaml` without modifying the deliberation workflow or the
+secrets declarations:
+
+- Version 1 uses `deepseek/deepseek-v4.1-flash` for all seven
+  participants.
+- Version 2 assigns `deepseek/deepseek-v4.1-flash` (Jon Snow),
+  `qwen/qwen3.7-flash` (Tyrion Lannister),
+  `google/gemma-4-31b-it` (Daenerys Targaryen),
+  `nvidia/nemotron-3.5-lightning` (Grey Worm),
+  `openai/gpt-oss-20b` (Judge A),
+  `mistralai/mistral-small-3.2-24b-instruct` (Judge B) and
+  `z-ai/glm-5.3-flash` (Judge C).
+- Reliability and capacity settings are pinned: timeout 180 seconds,
+  one retry, concurrency 1, total time budget 900 seconds, maximum
+  completion tokens 8192, maximum concurrent deliberations 1 and
+  queued deliberations 0.
+- `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN` remain
+  `sync: false` secret declarations with no committed values.
+
+Provisioning backup handling was also reviewed and hardened. A failed
+install restores the previous target; if restoration itself fails, the
+backup directory is preserved instead of being removed by cleanup.
+Deployment tests verify the exact values, secret declarations and
+backup recovery behavior using synthetic assets and simulated
+filesystem failures only.
 
 ## Orchestration
 

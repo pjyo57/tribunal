@@ -12,6 +12,8 @@
     liveAccessToken: null,
     activeRun: null,
     runFactMap: new Map(),
+    tribunalConfig: null,
+    selectedVersion: "version_1",
   };
 
   const dom = {};
@@ -44,6 +46,8 @@
     dom.editChargeButton = document.getElementById("edit-charge-button");
     dom.resetChargeButton = document.getElementById("reset-charge-button");
     dom.chargeContent = document.getElementById("charge-content");
+    dom.versionOptions = document.getElementById("version-options");
+    dom.versionModels = document.getElementById("version-models");
     dom.conveneButton = document.getElementById("convene-button");
     dom.conveneHint = document.getElementById("convene-hint");
     dom.runLoading = document.getElementById("run-loading");
@@ -326,6 +330,12 @@
     state.activeRun = null;
     state.runFactMap = new Map();
     state.executionMode = null;
+    state.tribunalConfig = null;
+    state.selectedVersion = "version_1";
+    dom.versionOptions.replaceChildren(
+      el("p", { className: "muted", text: "Loading Tribunal versions…" })
+    );
+    dom.versionModels.replaceChildren();
     dom.caseSelect.disabled = true;
     dom.caseSelect.replaceChildren(
       el("option", { text: "Loading cases…", attrs: { value: "" } })
@@ -346,6 +356,26 @@
     } catch (error) {
       healthError = error;
     }
+
+    let versionError = null;
+    try {
+      const tribunalConfig = await fetchJson("/api/tribunal-config");
+      if (
+        !tribunalConfig ||
+        !Array.isArray(tribunalConfig.versions) ||
+        !tribunalConfig.versions.length
+      ) {
+        throw new RequestError("The server returned no Tribunal versions.");
+      }
+      state.tribunalConfig = tribunalConfig;
+      const allowed = tribunalConfig.versions.map((item) => item.version);
+      state.selectedVersion = allowed.includes(tribunalConfig.default_version)
+        ? tribunalConfig.default_version
+        : allowed[0];
+    } catch (error) {
+      versionError = error;
+    }
+    renderVersionDisplay();
     updateModeDisplay();
 
     try {
@@ -371,6 +401,11 @@
           paragraphs: [healthError.message],
           actions: [{ label: "Retry status", onClick: initialize }],
         });
+      } else if (versionError) {
+        showBanner("warning", "Tribunal configuration unavailable", {
+          paragraphs: [versionError.message],
+          actions: [{ label: "Retry configuration", onClick: initialize }],
+        });
       }
       await loadCase(cases[0].case_id);
     } catch (error) {
@@ -382,6 +417,94 @@
         "Check that the backend is running and that the configured case assets are valid, then retry."
       );
     }
+  }
+
+  function versionDefinition(version) {
+    if (!state.tribunalConfig || !Array.isArray(state.tribunalConfig.versions)) {
+      return null;
+    }
+    return (
+      state.tribunalConfig.versions.find((item) => item.version === version) ||
+      null
+    );
+  }
+
+  function versionLabel(version) {
+    const definition = versionDefinition(version);
+    return definition && definition.label
+      ? safeText(definition.label)
+      : safeText(version || "Unknown");
+  }
+
+  function renderVersionDisplay() {
+    clearNode(dom.versionOptions);
+    clearNode(dom.versionModels);
+    if (!state.tribunalConfig) {
+      dom.versionOptions.append(
+        el("p", {
+          className: "muted",
+          text: "Version choices are unavailable because the server configuration could not be loaded.",
+        })
+      );
+      return;
+    }
+    const versions = state.tribunalConfig.versions;
+    for (const definition of versions) {
+      const inputId = `version-${safeText(definition.version)}`;
+      const input = el("input", {
+        attrs: {
+          type: "radio",
+          name: "tribunal-version",
+          id: inputId,
+          value: definition.version,
+        },
+      });
+      input.checked = definition.version === state.selectedVersion;
+      input.addEventListener("change", () => {
+        if (input.checked) {
+          state.selectedVersion = definition.version;
+          renderVersionDisplay();
+        }
+      });
+      const label = el(
+        "label",
+        { className: "version-option", attrs: { for: inputId } },
+        input,
+        el(
+          "span",
+          { className: "version-option-copy" },
+          el("strong", { text: safeText(definition.label) }),
+          el("span", {
+            className: "version-option-description",
+            text: safeText(definition.description),
+          })
+        )
+      );
+      dom.versionOptions.append(label);
+    }
+    renderSelectedVersionModels();
+  }
+
+  function renderSelectedVersionModels() {
+    clearNode(dom.versionModels);
+    const definition = versionDefinition(state.selectedVersion);
+    if (!definition || !definition.model_assignments) {
+      return;
+    }
+    dom.versionModels.append(
+      el("h3", {
+        className: "version-models-title",
+        text: `Selected version: ${versionLabel(state.selectedVersion)} — configured model assignments`,
+      })
+    );
+    const list = el("dl", { className: "version-model-list" });
+    for (const [agentId, model] of Object.entries(definition.model_assignments)) {
+      list.append(
+        el("dt", { text: safeText(agentId) }),
+        el("dd", { text: safeText(model) })
+      );
+    }
+    dom.versionModels.append(list);
   }
 
   function updateModeDisplay() {
@@ -442,6 +565,11 @@
       : "Convene the Tribunal";
     dom.caseSelect.disabled = locked || state.cases.length === 0;
     dom.historyButton.disabled = locked;
+    if (dom.versionOptions) {
+      for (const input of dom.versionOptions.querySelectorAll("input")) {
+        input.disabled = locked || !state.tribunalConfig;
+      }
+    }
 
     if (!hasCase) {
       dom.conveneHint.textContent = "Preparing the case record…";
@@ -988,9 +1116,10 @@
     setBusy(true);
     dom.resultsSection.hidden = true;
     dom.loadingModeNote.textContent =
-      state.executionMode === "mock"
-        ? "Mock mode is active: outputs will be deterministic test fixtures, not genuine AI judgments."
-        : "Live OpenRouter mode is active: outputs come from the configured model; failed requests are shown as failures.";
+      (state.executionMode === "mock"
+        ? "Mock mode is active: outputs will be deterministic test fixtures, not genuine AI judgments. "
+        : "Live OpenRouter mode is active: outputs come from the configured models; failed requests are shown as failures. ") +
+      `Selected version: ${versionLabel(state.selectedVersion)}.`;
     dom.runLoading.hidden = false;
     scrollToElement(dom.runLoading);
 
@@ -1001,7 +1130,10 @@
           { "Content-Type": "application/json" },
           liveAccessTokenHeader() || {}
         ),
-        body: JSON.stringify({ charge_sheet: state.currentCase }),
+        body: JSON.stringify({
+          version: state.selectedVersion,
+          charge_sheet: state.currentCase,
+        }),
       });
       if (!run || typeof run !== "object") {
         throw new RequestError("The server returned an invalid run record.");
@@ -1125,6 +1257,12 @@
   }
 
   function configuredModelText(run) {
+    if (run && run.model_assignments) {
+      const models = Object.values(run.model_assignments);
+      const distinct = Array.from(new Set(models));
+      if (distinct.length === 1) return safeText(distinct[0]);
+      if (distinct.length > 1) return `${distinct.length} configured models`;
+    }
     if (!run || !run.model_configuration) {
       return "Not configured";
     }
@@ -1136,13 +1274,174 @@
     if (!run || !run.observability || typeof run.observability !== "object") {
       return "Unknown";
     }
+    const actualModels = [];
+    let missing = 0;
     for (const agentId of Object.keys(run.observability)) {
       const observation = run.observability[agentId];
       if (observation && observation.actual_model) {
-        return safeText(observation.actual_model);
+        if (!actualModels.includes(observation.actual_model)) {
+          actualModels.push(observation.actual_model);
+        }
+      } else {
+        missing += 1;
       }
     }
-    return "Unknown";
+    if (actualModels.length && missing) {
+      return `${actualModels.length} distinct reported; ${missing} unknown`;
+    }
+    if (actualModels.length === 1) return safeText(actualModels[0]);
+    if (actualModels.length > 1) {
+      return `${actualModels.length} distinct reported models`;
+    }
+    return run.execution_mode === "mock"
+      ? "Not reported (mock execution)"
+      : "Unknown (not reported by provider)";
+  }
+
+  function observationForAgent(run, agentId) {
+    if (!run || !run.observability || typeof run.observability !== "object") {
+      return null;
+    }
+    const observation = run.observability[agentId];
+    return observation && typeof observation === "object" ? observation : null;
+  }
+
+  function modelInfoBlock(run, agentId) {
+    const configured =
+      run && run.model_assignments && typeof run.model_assignments === "object"
+        ? run.model_assignments[agentId]
+        : null;
+    const observation = observationForAgent(run, agentId);
+    const requested =
+      observation && observation.requested_model
+        ? observation.requested_model
+        : configured;
+    let actualText;
+    if (observation && observation.actual_model) {
+      actualText = safeText(observation.actual_model);
+    } else if (run && run.execution_mode === "mock") {
+      actualText = "Not reported (mock execution — not a genuine model call)";
+    } else {
+      actualText = "Unknown (provider did not report an actual model)";
+    }
+    const block = el("div", { className: "agent-model-info" });
+    block.append(
+      el("p", {
+        className: "agent-model-line",
+        text: `Configured: ${configured ? safeText(configured) : "Not recorded"}`,
+      }),
+      el("p", {
+        className: "agent-model-line",
+        text: `Requested: ${requested ? safeText(requested) : "Not recorded"}`,
+      }),
+      el("p", {
+        className: "agent-model-line",
+        text: `Actual: ${actualText}`,
+      })
+    );
+    if (observation && observation.model_mismatch === true) {
+      block.append(
+        el("p", {
+          className: "agent-model-warning",
+          text: "Model mismatch: the provider reported a different actual model than requested.",
+        })
+      );
+    }
+    return block;
+  }
+
+  function renderRunModelSection(run) {
+    const container = el("div", { className: "run-model-section" });
+    container.append(
+      el("h4", {
+        className: "card-section-title",
+        text: `Version and model assignments — ${versionLabel(run.version)}`,
+      })
+    );
+    const assignments =
+      run.model_assignments && typeof run.model_assignments === "object"
+        ? run.model_assignments
+        : {};
+    const list = el("dl", { className: "version-model-list run-model-list" });
+    const agentIds = [
+      ...(Array.isArray(run.advocates) ? run.advocates : []),
+      ...(Array.isArray(run.judges) ? run.judges : []),
+    ].map((agent) => agent.agent_id);
+    const ids = agentIds.length ? agentIds : Object.keys(assignments);
+    for (const agentId of ids) {
+      const observation = observationForAgent(run, agentId);
+      const actual =
+        observation && observation.actual_model
+          ? safeText(observation.actual_model)
+          : run.execution_mode === "mock"
+          ? "unknown (mock)"
+          : "unknown";
+      const requested =
+        observation && observation.requested_model
+          ? observation.requested_model
+          : assignments[agentId];
+      list.append(
+        el("dt", { text: safeText(agentId) }),
+        el("dd", {
+          text: `configured ${safeText(
+            assignments[agentId] || "not recorded"
+          )} · requested ${safeText(requested || "not recorded")} · actual ${actual}`,
+        })
+      );
+    }
+    container.append(list);
+
+    const diversity = run.model_diversity;
+    if (diversity && typeof diversity === "object") {
+      const lines = [
+        `Configured diversity: ${safeText(
+          diversity.configured_distinct_model_count
+        )} distinct model(s); all seven distinct: ${
+          diversity.configured_all_distinct ? "yes" : "no"
+        }.`,
+      ];
+      if (
+        Array.isArray(diversity.actual_metadata_missing_agents) &&
+        diversity.actual_metadata_missing_agents.length
+      ) {
+        lines.push(
+          `Actual model metadata missing for: ${safeText(
+            diversity.actual_metadata_missing_agents.join(", ")
+          )}. Verified actual diversity remains unknown for those participants.`
+        );
+      }
+      if (diversity.actual_all_distinct === true) {
+        lines.push(
+          `Verified actual diversity: ${safeText(
+            diversity.actual_distinct_model_count
+          )} distinct reported models; all seven are distinct.`
+        );
+      } else if (diversity.actual_all_distinct === false) {
+        lines.push(
+          `Verified actual diversity: not all seven reported models are distinct (${safeText(
+            diversity.actual_distinct_model_count
+          )} distinct reported).`
+        );
+      } else {
+        lines.push(
+          "Verified actual diversity: unknown until actual model metadata is reported for all seven participants."
+        );
+      }
+      if (
+        Array.isArray(diversity.actual_model_mismatches) &&
+        diversity.actual_model_mismatches.length
+      ) {
+        lines.push(
+          `Actual model mismatches: ${safeText(
+            diversity.actual_model_mismatches.join(", ")
+          )}.`
+        );
+      }
+      for (const line of lines) {
+        container.append(el("p", { className: "fine-print", text: line }));
+      }
+    }
+    return container;
   }
 
   function renderRunSummary(run) {
@@ -1173,6 +1472,7 @@
     metaGrid.append(
       metaItem("Case ID", run.case_id),
       metaItem("Run ID", run.run_id),
+      metaItem("Tribunal version", versionLabel(run.version)),
       metaItem(
         "Execution mode",
         run.execution_mode === "mock"
@@ -1194,6 +1494,7 @@
       )
     );
     dom.runSummary.append(metaGrid);
+    dom.runSummary.append(renderRunModelSection(run));
 
     dom.runSummary.append(
       el("p", { className: "fine-print", text: info.description })
@@ -1300,7 +1601,7 @@
       );
       const cards = el("div", { className: "advocate-group-cards" });
       for (const agent of definition.agents) {
-        cards.append(renderAdvocateCard(agent, definition.key));
+        cards.append(renderAdvocateCard(agent, definition.key, run));
       }
       group.append(cards);
       dom.advocatesContent.append(group);
@@ -1316,7 +1617,7 @@
     }
   }
 
-  function renderAdvocateCard(agent, sideKey) {
+  function renderAdvocateCard(agent, sideKey, run) {
     const sideClass =
       sideKey === "defense"
         ? " advocate-card--defense"
@@ -1365,6 +1666,7 @@
       );
     }
     card.append(el("div", { className: "agent-head" }, headLeft, headRight));
+    card.append(modelInfoBlock(run, agent.agent_id));
 
     if (agent.status === "succeeded" && agent.output) {
       const output = agent.output;
@@ -1525,11 +1827,11 @@
     }
 
     for (const judge of judges) {
-      dom.judgesContent.append(renderJudgeCard(judge, allPending));
+      dom.judgesContent.append(renderJudgeCard(judge, allPending, run));
     }
   }
 
-  function renderJudgeCard(judge, allPending) {
+  function renderJudgeCard(judge, allPending, run) {
     const statusClass =
       judge.status === "failed"
         ? " judge-card--failed"
@@ -1565,6 +1867,7 @@
       { className: "side-tag side-tag--neutral", text: "Independent" }
     );
     card.append(el("div", { className: "agent-head" }, headLeft, headRight));
+    card.append(modelInfoBlock(run, judge.agent_id));
 
     if (judge.status === "succeeded" && judge.output) {
       const output = judge.output;
@@ -1796,7 +2099,9 @@
         document.createTextNode(
           `${formatTimestamp(run.created_at)} · Case ${safeText(
             run.case_id
-          )} · Mode ${safeText(run.execution_mode)} · Run ${safeText(run.run_id)}`
+          )} · ${versionLabel(run.version)} · Mode ${safeText(
+            run.execution_mode
+          )} · Run ${safeText(run.run_id)}`
         )
       );
       button.append(top, meta);

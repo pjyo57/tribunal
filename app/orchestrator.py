@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -13,6 +14,12 @@ from app.llm_client import (
     LLMRequest,
     UnsupportedExecutionModeError,
 )
+from app.model_assignments import (
+    DEFAULT_VERSION1_MODEL,
+    default_version2_models,
+    resolve_model_assignments,
+    summarize_model_diversity,
+)
 from app.prompts import build_advocate_messages, build_judge_messages
 from app.schemas import (
     AdvocateOutput,
@@ -22,6 +29,7 @@ from app.schemas import (
     JudgeOutput,
     JudgeProfile,
     LLMObservation,
+    ModelDiversitySummary,
     RunRecord,
 )
 from app.storage import SQLiteStorage, sanitize_error
@@ -74,7 +82,12 @@ class TribunalOrchestrator:
         self.execution_mode = execution_mode
         self.model_configuration = _sanitize_configuration(configuration)
 
-    async def run(self, charge_sheet: ChargeSheet, assets: CaseAssets) -> RunRecord:
+    async def run(
+        self,
+        charge_sheet: ChargeSheet,
+        assets: CaseAssets,
+        version: str = "version_1",
+    ) -> RunRecord:
         submitted_snapshot = ChargeSheet.model_validate(charge_sheet.model_dump())
         if (
             submitted_snapshot.case_id.casefold()
@@ -84,9 +97,45 @@ class TribunalOrchestrator:
                 "charge sheet case_id must match the loaded case assets"
             )
 
+        agent_ids = [
+            profile.agent_id for profile in assets.advocates
+        ] + [profile.agent_id for profile in assets.judges]
+        model_assignments = resolve_model_assignments(
+            version,
+            agent_ids,
+            version1_model=self._configured_version1_model(),
+            version2_models=self._configured_version2_models(),
+        )
+
         run_id = str(uuid.uuid4())
         created_at = utc_now()
-        self._bind_run_scope(run_id)
+        deliberation_deadline = self._deliberation_deadline()
+        try:
+            return await self._run_frozen(
+                submitted_snapshot=submitted_snapshot,
+                assets=assets,
+                version=version,
+                run_id=run_id,
+                created_at=created_at,
+                model_assignments=model_assignments,
+                deliberation_deadline=deliberation_deadline,
+            )
+        finally:
+            cleaner = getattr(self.llm_client, "clear_run_observations", None)
+            if callable(cleaner):
+                cleaner(run_id)
+
+    async def _run_frozen(
+        self,
+        *,
+        submitted_snapshot: ChargeSheet,
+        assets: CaseAssets,
+        version: str,
+        run_id: str,
+        created_at: str,
+        model_assignments: dict[str, str],
+        deliberation_deadline: float | None,
+    ) -> RunRecord:
         advocates = [
             AgentExecutionStatus(
                 agent_id=profile.agent_id,
@@ -113,11 +162,16 @@ class TribunalOrchestrator:
         record = RunRecord(
             run_id=run_id,
             case_id=submitted_snapshot.case_id,
+            version=version,
             execution_mode=self.execution_mode,
             status="running",
             created_at=created_at,
             completed_at=None,
             model_configuration=self.model_configuration,
+            model_assignments=model_assignments,
+            model_diversity=ModelDiversitySummary.model_validate(
+                summarize_model_diversity(model_assignments, None)
+            ),
             charge_sheet=submitted_snapshot,
             advocates=advocates,
             judges=judges,
@@ -143,6 +197,9 @@ class TribunalOrchestrator:
                     submitted_snapshot,
                     profile,
                     assets,
+                    run_id,
+                    model_assignments[profile.agent_id],
+                    deliberation_deadline,
                 )
                 for profile in assets.advocates
             ]
@@ -190,6 +247,9 @@ class TribunalOrchestrator:
                     profile,
                     assets,
                     validated_arguments,
+                    run_id,
+                    model_assignments[profile.agent_id],
+                    deliberation_deadline,
                 )
                 for profile in assets.judges
             ]
@@ -209,10 +269,26 @@ class TribunalOrchestrator:
         self.storage.save_run(record)
         return record
 
-    def _bind_run_scope(self, run_id: str) -> None:
-        setter = getattr(self.llm_client, "set_run_scope", None)
-        if callable(setter):
-            setter(run_id)
+    def _configured_version1_model(self) -> str:
+        value = getattr(self.llm_client, "version1_model", None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        configured = self.model_configuration.get("model")
+        if isinstance(configured, str) and configured.strip():
+            return configured.strip()
+        return DEFAULT_VERSION1_MODEL
+
+    def _configured_version2_models(self) -> dict[str, str]:
+        value = getattr(self.llm_client, "version2_models", None)
+        if isinstance(value, dict):
+            return {str(key): str(item) for key, item in value.items()}
+        return default_version2_models()
+
+    def _deliberation_deadline(self) -> float | None:
+        budget = getattr(self.llm_client, "deliberation_time_budget", None)
+        if isinstance(budget, (int, float)) and budget > 0:
+            return time.monotonic() + float(budget)
+        return None
 
     def _observation_for(
         self, agent_id: str, run_id: str | None = None
@@ -240,6 +316,11 @@ class TribunalOrchestrator:
         observability: dict[str, LLMObservation] = {}
         for agent in list(record.advocates) + list(record.judges):
             observation = self._observation_for(agent.agent_id, record.run_id)
+            configured_model = record.model_assignments.get(agent.agent_id)
+            if observation.requested_model is None and configured_model:
+                observation = observation.model_copy(
+                    update={"requested_model": configured_model}
+                )
             if agent.status == "pending":
                 observation = observation.model_copy(
                     update={"attempts": 0, "failure_category": None}
@@ -255,13 +336,24 @@ class TribunalOrchestrator:
                         update={"failure_category": category}
                     )
             observability[agent.agent_id] = observation
-        return record.model_copy(update={"observability": observability})
+        diversity = ModelDiversitySummary.model_validate(
+            summarize_model_diversity(record.model_assignments, observability)
+        )
+        return record.model_copy(
+            update={
+                "observability": observability,
+                "model_diversity": diversity,
+            }
+        )
 
     async def _execute_advocate(
         self,
         charge_sheet: ChargeSheet,
         profile: AdvocateProfile,
         assets: CaseAssets,
+        run_id: str,
+        model: str,
+        deadline: float | None,
     ) -> tuple[str, str, AdvocateOutput | None, str | None, str]:
         messages = build_advocate_messages(
             charge_sheet, profile, assets.advocate_format
@@ -270,6 +362,9 @@ class TribunalOrchestrator:
             agent_id=profile.agent_id,
             role="advocate",
             messages=messages,
+            run_id=run_id,
+            model=model,
+            deadline=deadline,
         )
         try:
             raw = await self.llm_client.complete(request)
@@ -306,6 +401,9 @@ class TribunalOrchestrator:
         profile: JudgeProfile,
         assets: CaseAssets,
         validated_arguments: list[tuple[AdvocateProfile, AdvocateOutput]],
+        run_id: str,
+        model: str,
+        deadline: float | None,
     ) -> tuple[str, str, JudgeOutput | None, str | None, str]:
         messages = build_judge_messages(
             charge_sheet,
@@ -317,6 +415,9 @@ class TribunalOrchestrator:
             agent_id=profile.agent_id,
             role="judge",
             messages=messages,
+            run_id=run_id,
+            model=model,
+            deadline=deadline,
         )
         try:
             raw = await self.llm_client.complete(request)

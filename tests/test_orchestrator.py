@@ -77,16 +77,23 @@ def test_successful_seven_agent_execution_with_recording_client(
     assert set(dumped.keys()) == {
         "run_id",
         "case_id",
+        "version",
         "execution_mode",
         "status",
         "created_at",
         "completed_at",
         "model_configuration",
+        "model_assignments",
+        "model_diversity",
         "charge_sheet",
         "advocates",
         "judges",
         "observability",
     }
+    assert record.version == "version_1"
+    assert len(set(record.model_assignments.values())) == 1
+    assert record.model_diversity is not None
+    assert record.model_diversity.configured_all_distinct is False
 
     assert len(client.calls) == 7
     roles_in_call_order = [call["role"] for call in client.calls]

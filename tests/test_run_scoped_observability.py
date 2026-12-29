@@ -31,9 +31,9 @@ def test_orchestrator_records_run_scoped_observability(
         assert observation.run_id == record.run_id
         assert observation.agent_id == agent.agent_id
         assert observation.failure_category is None
-        assert client.get_observation(agent.agent_id, run_id=record.run_id) is observation
+        assert client.get_observation(agent.agent_id, run_id=record.run_id) is None
         assert client.get_observation(agent.agent_id, run_id="another-run") is None
-    assert client.get_observation(record.advocates[0].agent_id) is not None
+    assert client.get_observation(record.advocates[0].agent_id) is None
 
 
 def test_stale_observations_are_not_returned_for_another_run(
@@ -85,7 +85,8 @@ def test_two_sequential_runs_do_not_share_observations(
             observation = record.observability[agent.agent_id]
             assert observation is not None
             assert observation.run_id == record.run_id
-    # Only the current run scope holds observations.
-    current = client.get_observation(list(second.observability.keys())[0])
-    assert current is not None
-    assert current.run_id == second.run_id
+    # The orchestrator cleans up each run's client-side observations.
+    for record in (first, second):
+        assert client.get_observation(
+            list(record.observability.keys())[0], run_id=record.run_id
+        ) is None

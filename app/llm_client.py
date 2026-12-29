@@ -13,6 +13,10 @@ from typing import Any
 import httpx
 
 from app.config import validate_openrouter_base_url
+from app.model_assignments import (
+    DEFAULT_VERSION1_MODEL,
+    default_version2_models,
+)
 from app.schemas import LLMObservation
 
 
@@ -61,6 +65,9 @@ class LLMRequest:
     agent_id: str
     role: str
     messages: list[dict[str, str]]
+    run_id: str | None = None
+    model: str | None = None
+    deadline: float | None = None
 
 
 class LLMClient(ABC):
@@ -68,28 +75,58 @@ class LLMClient(ABC):
     model_configuration: dict[str, Any] = {}
 
     _run_scope: str | None = None
-    _observations: dict[str, LLMObservation] = {}
+
+    def __init__(self) -> None:
+        self._observations: dict[tuple[str | None, str], LLMObservation] = {}
+        self._version1_model = DEFAULT_VERSION1_MODEL
+        self._version2_models = default_version2_models()
+
+    @property
+    def version1_model(self) -> str:
+        return self._version1_model
+
+    @property
+    def version2_models(self) -> dict[str, str]:
+        return dict(self._version2_models)
+
+    @property
+    def deliberation_time_budget(self) -> float | None:
+        return None
 
     def set_run_scope(self, run_id: str | None = None) -> None:
-        """Bind subsequent observations to a specific run.
+        """Compatibility helper for direct client callers.
 
-        Starting a new run scope clears observations from earlier runs
-        so concurrent runs cannot overwrite each other's metadata and
-        pending agents never inherit earlier run observations.
+        Orchestrated runs pass an explicit ``run_id`` on each request and
+        clean up their own observations instead of mutating a shared scope.
         """
         self._run_scope = run_id
         self._observations = {}
 
+    def _observation_key(
+        self, agent_id: str, run_id: str | None
+    ) -> tuple[str | None, str]:
+        return (run_id, agent_id)
+
+    def _record_observation(
+        self,
+        observation: LLMObservation,
+        run_id: str | None,
+    ) -> None:
+        key = self._observation_key(observation.agent_id, run_id)
+        self._observations[key] = observation
+
     def get_observation(
         self, agent_id: str, run_id: str | None = None
     ) -> LLMObservation | None:
-        observation = self._observations.get(agent_id)
-        if observation is None:
-            return None
-        if run_id is not None and observation.run_id != run_id:
-            # Never return another run's observation for this run.
-            return None
-        return observation
+        effective_run_id = run_id if run_id is not None else self._run_scope
+        return self._observations.get((effective_run_id, agent_id))
+
+    def clear_run_observations(self, run_id: str) -> None:
+        self._observations = {
+            key: observation
+            for key, observation in self._observations.items()
+            if key[0] != run_id
+        }
 
     @abstractmethod
     async def complete(self, request: LLMRequest) -> str:
@@ -301,33 +338,53 @@ class MockLLMClient(LLMClient):
         self,
         fail_agents: set[str] | None = None,
         malformed_outputs: dict[str, str] | None = None,
+        *,
+        version1_model: str = DEFAULT_VERSION1_MODEL,
+        version2_models: dict[str, str] | None = None,
     ) -> None:
+        super().__init__()
         self.fail_agents = set(fail_agents or set())
         self.malformed_outputs = dict(malformed_outputs or {})
-        self._observations = {}
+        self._version1_model = version1_model
+        self._version2_models = (
+            dict(version2_models)
+            if version2_models is not None
+            else default_version2_models()
+        )
 
     async def complete(self, request: LLMRequest) -> str:
         started = time.monotonic()
+        run_id = request.run_id if request.run_id is not None else self._run_scope
+        requested_model = request.model or self._version1_model
         try:
             text = self._produce_output(request)
         except BaseException as exc:
-            self._observations[request.agent_id] = LLMObservation(
-                agent_id=request.agent_id,
-                execution_mode=self.execution_mode,
-                requested_model=None,
-                attempts=1,
-                latency_seconds=time.monotonic() - started,
-                run_id=self._run_scope,
-                failure_category=failure_category_for_error(exc),
+            self._record_observation(
+                LLMObservation(
+                    agent_id=request.agent_id,
+                    execution_mode=self.execution_mode,
+                    requested_model=requested_model,
+                    actual_model=None,
+                    attempts=1,
+                    latency_seconds=time.monotonic() - started,
+                    run_id=run_id,
+                    failure_category=failure_category_for_error(exc),
+                ),
+                run_id,
             )
             raise
-        self._observations[request.agent_id] = LLMObservation(
-            agent_id=request.agent_id,
-            execution_mode=self.execution_mode,
-            requested_model=None,
-            attempts=1,
-            latency_seconds=time.monotonic() - started,
-            run_id=self._run_scope,
+        self._record_observation(
+            LLMObservation(
+                agent_id=request.agent_id,
+                execution_mode=self.execution_mode,
+                requested_model=requested_model,
+                actual_model=None,
+                model_mismatch=None,
+                attempts=1,
+                latency_seconds=time.monotonic() - started,
+                run_id=run_id,
+            ),
+            run_id,
         )
         return text
 
@@ -450,7 +507,16 @@ class OpenRouterLLMClient(LLMClient):
         self.settings = settings
         self.transport = transport
         self._sleep = sleep or asyncio.sleep
-        self._observations = {}
+        super().__init__()
+        self._version1_model = getattr(
+            self.settings, "version1_model", None
+        ) or self.config.model
+        configured_v2 = getattr(self.settings, "version2_models", None)
+        self._version2_models = (
+            dict(configured_v2)
+            if configured_v2 is not None
+            else default_version2_models()
+        )
         self._semaphore = asyncio.Semaphore(max(1, self.settings.max_concurrency))
 
     @property
@@ -462,23 +528,40 @@ class OpenRouterLLMClient(LLMClient):
             "base_url": self.config.base_url,
         }
 
+    @property
+    def deliberation_time_budget(self) -> float | None:
+        return self.settings.total_time_budget
+
     async def complete(self, request: LLMRequest) -> str:
         started = time.monotonic()
-        deadline = started + self.settings.total_time_budget
+        requested_model = request.model or self.config.model
+        run_id = request.run_id if request.run_id is not None else self._run_scope
+        deadline = (
+            request.deadline
+            if request.deadline is not None
+            else started + self.settings.total_time_budget
+        )
         observation = LLMObservation(
             agent_id=request.agent_id,
             execution_mode=self.execution_mode,
-            requested_model=self.config.model,
-            run_id=self._run_scope,
+            requested_model=requested_model,
+            run_id=run_id,
         )
         state: dict[str, int] = {}
         try:
             await self._acquire_slot(deadline)
             try:
                 text, usage, actual_model, attempts = (
-                    await self._complete_with_retries(request, deadline, state)
+                    await self._complete_with_retries(
+                        request, deadline, state, requested_model
+                    )
                 )
                 observation.actual_model = actual_model
+                observation.model_mismatch = (
+                    None
+                    if actual_model is None
+                    else actual_model != requested_model
+                )
                 observation.attempts = attempts
                 observation.latency_seconds = time.monotonic() - started
                 if usage is not None:
@@ -490,7 +573,7 @@ class OpenRouterLLMClient(LLMClient):
                         observation.total_tokens = usage["total_tokens"]
                     if usage.get("cost") is not None:
                         observation.cost = usage["cost"]
-                self._observations[request.agent_id] = observation
+                self._record_observation(observation, run_id)
                 return text
             finally:
                 self._semaphore.release()
@@ -498,7 +581,7 @@ class OpenRouterLLMClient(LLMClient):
             observation.attempts = state.get("attempts", 1)
             observation.latency_seconds = time.monotonic() - started
             observation.failure_category = failure_category_for_error(exc)
-            self._observations[request.agent_id] = observation
+            self._record_observation(observation, run_id)
             raise
 
     async def _acquire_slot(self, deadline: float) -> None:
@@ -521,8 +604,9 @@ class OpenRouterLLMClient(LLMClient):
         request: LLMRequest,
         deadline: float,
         state: dict[str, int],
+        requested_model: str,
     ) -> tuple[str, dict[str, Any] | None, str | None, int]:
-        body = self._build_body(request)
+        body = self._build_body(request, requested_model)
         attempt = 0
         while True:
             if time.monotonic() > deadline:
@@ -531,10 +615,16 @@ class OpenRouterLLMClient(LLMClient):
                 )
             state["attempts"] = attempt + 1
             try:
-                response = await self._do_http_request(
-                    body, self._remaining_timeout(deadline)
+                remaining_timeout = self._remaining_timeout(deadline)
+                response = await asyncio.wait_for(
+                    self._do_http_request(body, remaining_timeout),
+                    timeout=remaining_timeout,
                 )
-            except httpx.TimeoutException:
+            except (httpx.TimeoutException, asyncio.TimeoutError):
+                if time.monotonic() >= deadline:
+                    raise LLMExecutionBudgetExceeded(
+                        "total execution time budget exceeded"
+                    ) from None
                 if attempt >= self.settings.max_retries:
                     raise LLMTimeoutError(
                         "request timed out after bounded retries"
@@ -576,11 +666,6 @@ class OpenRouterLLMClient(LLMClient):
             # The completion must be structured JSON; malformed output is
             # an explicit failure, never a silent mock fallback.
             extract_json_payload(text)
-            if len(text) > self.settings.max_completion_tokens:
-                raise LLMResponseError(
-                    "provider completion exceeds the configured "
-                    "maximum completion token limit"
-                )
             if usage is not None and usage.get("completion_tokens") is not None:
                 if usage["completion_tokens"] > self.settings.max_completion_tokens:
                     raise LLMResponseError(
@@ -589,11 +674,14 @@ class OpenRouterLLMClient(LLMClient):
                     )
             return (text, usage, actual_model, attempt + 1)
 
-    def _build_body(self, request: LLMRequest) -> dict[str, Any]:
+    def _build_body(
+        self, request: LLMRequest, requested_model: str | None = None
+    ) -> dict[str, Any]:
         return {
-            "model": self.config.model,
+            "model": requested_model or self.config.model,
             "messages": request.messages,
             "response_format": {"type": "json_object"},
+            "max_tokens": self.settings.max_completion_tokens,
         }
 
     def _chat_url(self) -> str:
@@ -692,7 +780,7 @@ class OpenRouterLLMClient(LLMClient):
             self.settings.backoff_multiplier ** attempt
         )
         jitter = random.uniform(0.5, 1.5)
-        return max(0.0, base * jitter)
+        return min(120.0, max(0.0, base * jitter))
 
     def _retry_delay(self, attempt: int, retry_after: float | None) -> float:
         if retry_after is not None:
@@ -718,21 +806,18 @@ def build_llm_client(mode: str | None = None, config: Any | None = None) -> LLMC
         raise UnsupportedExecutionModeError(
             f"Unsupported execution mode {mode!r}; supported modes: mock, openrouter"
         )
+    settings = config.llm_settings
     if mode == "mock":
-        return MockLLMClient()
-    # Live mode: resolve one consistent settings object. When the caller
-    # supplied a config in live mode, use its settings; otherwise load
-    # them from the environment (which enforces credentials, the access
-    # token and endpoint validation).
-    if config.llm_mode == "openrouter":
-        settings = config.llm_settings
-    else:
-        from app.config import load_llm_settings
-
-        settings = load_llm_settings()
+        return MockLLMClient(
+            version1_model=getattr(settings, "version1_model", None)
+            or DEFAULT_VERSION1_MODEL,
+            version2_models=getattr(settings, "version2_models", None),
+        )
+    # Live mode uses the same resolved settings snapshot as the rest of
+    # the application; it never reloads environment variables separately.
     if settings.api_key is None or settings.model is None:
         raise LLMConfigurationError(
-            "OpenRouter mode requires OPENROUTER_API_KEY and OPENROUTER_MODEL"
+            "OpenRouter mode requires OPENROUTER_API_KEY and a configured model"
         )
     client_config = OpenRouterConfig(
         api_key=settings.api_key,

@@ -1,8 +1,8 @@
 # The Tribunal — Project Specification
 
-Version: 1.1
-Date: 2026-12-21
-Status: Source-corrected specification
+Version: 1.2
+Date: 2026-12-29
+Status: Source-corrected specification with Task 005C version requirements
 
 ## 1. Intent
 
@@ -249,12 +249,36 @@ The application shall record:
 - Unique run identifier
 - Execution timestamp
 - Case identifier
-- Model configuration
+- Model configuration and server-side participant model assignments
 - Agent execution status
 - Validated arguments and verdicts
 - Validation failures and execution errors
 
 Sensitive credentials shall never appear in run records.
+
+### FR-09: Tribunal Versions
+
+Both versions shall be available in the same repository and deployed
+application and shall preserve all charge-sheet, profile, prompt,
+independence, evidence-grounding, output-format, failure-handling and
+presentation requirements.
+
+- Version 1 (`version_1`): one configured LLM plays all seven
+  participants.
+- Version 2 (`version_2`): seven distinct configured LLMs play the
+  seven participants, one model per participant.
+
+The user shall be able to select either version for a run. The selected
+version and the resolved assignments shall be recorded with the run.
+
+Model assignments shall be configured server-side. The client may select
+a supported version but shall not supply arbitrary model identifiers.
+Version 2 shall require a complete assignment for all seven official
+participants and reject duplicate model assignments. Mock execution
+shall visibly identify configured models without claiming verified
+provider diversity. Live execution shall record returned model metadata
+where supplied, report missing or mismatched metadata, and never
+fabricate unknown actual models.
 
 ## 4. Non-Functional Requirements
 
@@ -303,7 +327,7 @@ Pydantic v2 models shall be the single source of truth for
 structured asset and agent-output validation. Duplicate
 handwritten JSON schemas shall not be maintained.
 
-The runtime model shall be configurable.
+The runtime model and version-specific participant assignments shall be configurable server-side. One run uses one execution mode consistently.
 
 The deployment platform shall be selected after verifying
 its compatibility with the application.
@@ -323,7 +347,11 @@ without aggregation.
 DOD-05: Failed executions are shown as failures,
 never as verdicts.
 
-DOD-06: The application is deployed and the public
+DOD-06: Version 1 and Version 2 both execute the full independent
+workflow with their configured single-model and distinct-model
+assignments respectively.
+
+DOD-07: The application is deployed and the public
 GitHub repository contains its audit trail.
 
 ## 7. Development Protocol

@@ -2,10 +2,18 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+from app.model_assignments import (
+    DEFAULT_VERSION1_MODEL,
+    DEFAULT_VERSION2_MODELS,
+    ModelAssignmentError,
+    default_version2_models,
+    resolve_model_assignments,
+)
 
 
 SUPPORTED_LLM_MODES = ("mock", "openrouter")
@@ -23,6 +31,22 @@ DEFAULT_TOTAL_TIME_BUDGET = 300.0
 DEFAULT_MAX_COMPLETION_TOKENS = 8192
 DEFAULT_API_MAX_RUNS_PER_WINDOW = 1
 DEFAULT_API_RATE_WINDOW_SECONDS = 1.0
+DEFAULT_API_MAX_CONCURRENT_DELIBERATIONS = 1
+DEFAULT_API_MAX_QUEUED_DELIBERATIONS = 0
+
+MAX_TIMEOUT = 600.0
+MAX_RETRIES = 10
+MAX_CONCURRENCY = 64
+MAX_BACKOFF_BASE_DELAY = 60.0
+MAX_BACKOFF_MULTIPLIER = 10.0
+MAX_TOTAL_TIME_BUDGET = 3600.0
+MAX_COMPLETION_TOKENS = 1_000_000
+MAX_API_RUNS_PER_WINDOW = 10_000
+MAX_API_RATE_WINDOW_SECONDS = 3600.0
+MAX_API_CONCURRENT_DELIBERATIONS = 128
+MAX_API_QUEUED_DELIBERATIONS = 1024
+
+_VERSION2_ENV_PREFIX = "TRIBUNAL_VERSION2_MODEL_"
 
 
 class ConfigError(RuntimeError):
@@ -43,6 +67,8 @@ class LLMSettings:
     total_time_budget: float
     max_completion_tokens: int = DEFAULT_MAX_COMPLETION_TOKENS
     live_access_token: str | None = None
+    version1_model: str | None = None
+    version2_models: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +80,8 @@ class AppConfig:
     live_access_token: str | None = None
     api_max_runs_per_window: int = DEFAULT_API_MAX_RUNS_PER_WINDOW
     api_rate_window_seconds: float = DEFAULT_API_RATE_WINDOW_SECONDS
+    api_max_concurrent_deliberations: int = DEFAULT_API_MAX_CONCURRENT_DELIBERATIONS
+    api_max_queued_deliberations: int = DEFAULT_API_MAX_QUEUED_DELIBERATIONS
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -109,7 +137,13 @@ def _env_value(env: dict[str, str], name: str, default: str | None = None) -> st
     return value
 
 
-def _parse_float(env: dict[str, str], name: str, default: float, minimum: float) -> float:
+def _parse_float(
+    env: dict[str, str],
+    name: str,
+    default: float,
+    minimum: float,
+    maximum: float | None = None,
+) -> float:
     raw = _env_value(env, name)
     if raw is None:
         return default
@@ -119,10 +153,20 @@ def _parse_float(env: dict[str, str], name: str, default: float, minimum: float)
         raise ConfigError(f"{name} must be a finite number") from None
     if not math.isfinite(value) or value < minimum:
         raise ConfigError(f"{name} must be a finite number >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ConfigError(
+            f"{name} must be a finite number between {minimum} and {maximum}"
+        )
     return value
 
 
-def _parse_int(env: dict[str, str], name: str, default: int, minimum: int) -> int:
+def _parse_int(
+    env: dict[str, str],
+    name: str,
+    default: int,
+    minimum: int,
+    maximum: int | None = None,
+) -> int:
     raw = _env_value(env, name)
     if raw is None:
         return default
@@ -132,6 +176,10 @@ def _parse_int(env: dict[str, str], name: str, default: int, minimum: int) -> in
         raise ConfigError(f"{name} must be an integer") from None
     if value < minimum:
         raise ConfigError(f"{name} must be an integer >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ConfigError(
+            f"{name} must be an integer between {minimum} and {maximum}"
+        )
     return value
 
 
@@ -176,14 +224,48 @@ def _resolve_mode(env: dict[str, str]) -> str:
     return mode
 
 
-def load_llm_settings() -> LLMSettings:
-    env = load_env_values()
+def _resolve_configured_models(env: dict[str, str]) -> tuple[str, dict[str, str]]:
+    raw_version1 = (
+        _env_value(env, "TRIBUNAL_VERSION1_MODEL")
+        or _env_value(env, "OPENROUTER_MODEL")
+        or DEFAULT_VERSION1_MODEL
+    )
+    version1_model = raw_version1.strip()
+    if not version1_model:
+        raise ConfigError(
+            "Version 1 requires a non-empty server-side model assignment"
+        )
+
+    version2_models = default_version2_models()
+    for key, value in env.items():
+        if not key.startswith(_VERSION2_ENV_PREFIX):
+            continue
+        suffix = key[len(_VERSION2_ENV_PREFIX) :].strip()
+        if not suffix:
+            continue
+        version2_models[suffix.lower()] = value.strip()
+
+    official_ids = list(DEFAULT_VERSION2_MODELS)
+    official_models = {agent_id: version2_models.get(agent_id) for agent_id in official_ids}
+    try:
+        resolve_model_assignments(
+            "version_2",
+            official_ids,
+            version1_model=version1_model,
+            version2_models={
+                agent_id: model or "" for agent_id, model in official_models.items()
+            },
+        )
+    except ModelAssignmentError as exc:
+        raise ConfigError(str(exc)) from None
+    return version1_model, version2_models
+
+
+def _load_llm_settings(env: dict[str, str]) -> LLMSettings:
     mode = _resolve_mode(env)
     api_key = _env_value(env, "OPENROUTER_API_KEY")
-    model = _env_value(env, "OPENROUTER_MODEL")
+    version1_model, version2_models = _resolve_configured_models(env)
     base_url = _env_value(env, "OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
-    # Every construction path is validated: explicit live mode can never
-    # bypass endpoint validation, and mock mode also rejects a bad URL.
     validate_openrouter_base_url(base_url)
     if mode == "openrouter":
         if not api_key:
@@ -191,56 +273,74 @@ def load_llm_settings() -> LLMSettings:
                 "OpenRouter mode requires OPENROUTER_API_KEY; "
                 "live mode never falls back to mock mode."
             )
-        if not model:
-            raise ConfigError(
-                "OpenRouter mode requires OPENROUTER_MODEL; "
-                "live mode never falls back to mock mode."
-            )
         if not (_env_value(env, "TRIBUNAL_LIVE_ACCESS_TOKEN") or "").strip():
             raise ConfigError(
                 "OpenRouter mode requires TRIBUNAL_LIVE_ACCESS_TOKEN; "
                 "public live execution is gated by an access token."
             )
-    settings = LLMSettings(
+    model = version1_model if mode == "openrouter" else _env_value(env, "OPENROUTER_MODEL")
+    return LLMSettings(
         mode=mode,
         api_key=api_key,
         model=model,
         base_url=base_url,
-        timeout=_parse_float(env, "TRIBUNAL_LLM_TIMEOUT", DEFAULT_TIMEOUT, 0.001),
-        max_retries=_parse_int(env, "TRIBUNAL_LLM_MAX_RETRIES", DEFAULT_MAX_RETRIES, 0),
+        timeout=_parse_float(
+            env, "TRIBUNAL_LLM_TIMEOUT", DEFAULT_TIMEOUT, 0.001, MAX_TIMEOUT
+        ),
+        max_retries=_parse_int(
+            env, "TRIBUNAL_LLM_MAX_RETRIES", DEFAULT_MAX_RETRIES, 0, MAX_RETRIES
+        ),
         max_concurrency=_parse_int(
-            env, "TRIBUNAL_LLM_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY, 1
+            env,
+            "TRIBUNAL_LLM_MAX_CONCURRENCY",
+            DEFAULT_MAX_CONCURRENCY,
+            1,
+            MAX_CONCURRENCY,
         ),
         backoff_base_delay=_parse_float(
             env,
             "TRIBUNAL_LLM_BACKOFF_BASE_DELAY",
             DEFAULT_BACKOFF_BASE_DELAY,
             0.0,
+            MAX_BACKOFF_BASE_DELAY,
         ),
         backoff_multiplier=_parse_float(
-            env, "TRIBUNAL_LLM_BACKOFF_MULTIPLIER", DEFAULT_BACKOFF_MULTIPLIER, 0.001
+            env,
+            "TRIBUNAL_LLM_BACKOFF_MULTIPLIER",
+            DEFAULT_BACKOFF_MULTIPLIER,
+            0.001,
+            MAX_BACKOFF_MULTIPLIER,
         ),
         total_time_budget=_parse_float(
-            env, "TRIBUNAL_LLM_TOTAL_TIME_BUDGET", DEFAULT_TOTAL_TIME_BUDGET, 0.001
+            env,
+            "TRIBUNAL_LLM_TOTAL_TIME_BUDGET",
+            DEFAULT_TOTAL_TIME_BUDGET,
+            0.001,
+            MAX_TOTAL_TIME_BUDGET,
         ),
         max_completion_tokens=_parse_int(
             env,
             "TRIBUNAL_LLM_MAX_COMPLETION_TOKENS",
             DEFAULT_MAX_COMPLETION_TOKENS,
             1,
+            MAX_COMPLETION_TOKENS,
         ),
         live_access_token=(
-            (_env_value(env, "TRIBUNAL_LIVE_ACCESS_TOKEN") or "").strip()
-            or None
+            (_env_value(env, "TRIBUNAL_LIVE_ACCESS_TOKEN") or "").strip() or None
         ),
+        version1_model=version1_model,
+        version2_models=version2_models,
     )
-    return settings
+
+
+def load_llm_settings() -> LLMSettings:
+    return _load_llm_settings(load_env_values())
 
 
 def load_config() -> AppConfig:
     env = load_env_values()
-    mode = _resolve_mode(env)
-    settings = load_llm_settings()
+    settings = _load_llm_settings(env)
+    mode = settings.mode
     asset_dir_raw = _env_value(env, "TRIBUNAL_ASSET_DIR", DEFAULT_ASSET_DIR)
     db_path_raw = _env_value(env, "TRIBUNAL_DB_PATH", DEFAULT_DB_PATH)
     asset_dir = Path(asset_dir_raw)
@@ -249,7 +349,9 @@ def load_config() -> AppConfig:
         asset_dir = Path.cwd() / asset_dir
     if not db_path.is_absolute():
         db_path = Path.cwd() / db_path
-    live_access_token = (_env_value(env, "TRIBUNAL_LIVE_ACCESS_TOKEN") or "").strip() or None
+    live_access_token = (
+        _env_value(env, "TRIBUNAL_LIVE_ACCESS_TOKEN") or ""
+    ).strip() or None
     if mode == "openrouter" and live_access_token is None:
         raise ConfigError(
             "OpenRouter mode requires TRIBUNAL_LIVE_ACCESS_TOKEN; "
@@ -266,12 +368,28 @@ def load_config() -> AppConfig:
             "TRIBUNAL_API_MAX_RUNS_PER_WINDOW",
             DEFAULT_API_MAX_RUNS_PER_WINDOW,
             1,
+            MAX_API_RUNS_PER_WINDOW,
         ),
         api_rate_window_seconds=_parse_float(
             env,
             "TRIBUNAL_API_RATE_WINDOW_SECONDS",
             DEFAULT_API_RATE_WINDOW_SECONDS,
             0.001,
+            MAX_API_RATE_WINDOW_SECONDS,
+        ),
+        api_max_concurrent_deliberations=_parse_int(
+            env,
+            "TRIBUNAL_API_MAX_CONCURRENT_RUNS",
+            DEFAULT_API_MAX_CONCURRENT_DELIBERATIONS,
+            1,
+            MAX_API_CONCURRENT_DELIBERATIONS,
+        ),
+        api_max_queued_deliberations=_parse_int(
+            env,
+            "TRIBUNAL_API_MAX_QUEUED_RUNS",
+            DEFAULT_API_MAX_QUEUED_DELIBERATIONS,
+            0,
+            MAX_API_QUEUED_DELIBERATIONS,
         ),
     )
 

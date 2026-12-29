@@ -140,11 +140,31 @@ Completed:
   run-scoped observability, deadline, response/usage
   validation, endpoint security, configuration, access gate,
   rate limit and request-size tests.
+- Task 005C implemented both Tribunal versions in the same
+  repository and application: `version_1` uses one
+  server-configured LLM for all seven participants and
+  `version_2` uses seven distinct server-configured LLMs.
+  The frontend selects a version and displays resolved
+  assignments from `/api/tribunal-config`; clients cannot
+  supply arbitrary model IDs.
+- Task 005C completed the remaining live hardening:
+  explicit `(run_id, agent_id)` observation keying with
+  run cleanup, one deadline across a complete deliberation
+  including provider queue waiting, configured `max_tokens`
+  instead of character/token comparison, actual received-byte
+  request limits, bounded concurrent/queued deliberations,
+  charge-sheet field bounds and consistent resolved
+  configuration paths.
+- Task 005C automated tests executed: 166 passed, including
+  the full suite with private course assets temporarily
+  absent; Python compilation, JavaScript syntax, Git
+  whitespace and asset source-fidelity validation passed.
+  No real provider requests were made.
 
 Pending:
 
-- Human review of Task 005B working-tree changes and
-  approval to commit.
+- Human review of Task 005B and Task 005C working-tree
+  changes and approval to commit.
 - Manual browser verification of visual layout and
   interactive states (browser automation unavailable in
   this environment; checklist is in `docs/VERIFICATION.md`).
@@ -154,10 +174,10 @@ Pending:
 
 ## Current Development Goal
 
-Review and verify the Task 005B live integration hardening
-and the mock-mode frontend and backend hardening before
-deployment. Genuine live model execution remains pending
-independent human verification.
+Review and verify Task 005C, including both Tribunal versions,
+the completed live integration hardening, documentation, and
+tests before deployment. Genuine live model execution remains
+pending independent human verification.
 
 ## Task 003 — Backend Implementation
 

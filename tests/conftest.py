@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -209,6 +210,7 @@ def write_synthetic_assets(root: Path) -> None:
 
 class RecordingLLMClient(LLMClient):
     def __init__(self, inner: LLMClient | None = None) -> None:
+        super().__init__()
         self.inner = inner or MockLLMClient()
         self.calls: list[dict[str, Any]] = []
 
@@ -220,11 +222,32 @@ class RecordingLLMClient(LLMClient):
     def model_configuration(self) -> dict[str, Any]:
         return dict(self.inner.model_configuration)
 
+    @property
+    def version1_model(self) -> str:
+        return self.inner.version1_model
+
+    @property
+    def version2_models(self) -> dict[str, str]:
+        return self.inner.version2_models
+
+    @property
+    def deliberation_time_budget(self) -> float | None:
+        return self.inner.deliberation_time_budget
+
+    def get_observation(self, agent_id: str, run_id: str | None = None):
+        return self.inner.get_observation(agent_id, run_id)
+
+    def clear_run_observations(self, run_id: str) -> None:
+        self.inner.clear_run_observations(run_id)
+
     async def complete(self, request: LLMRequest) -> str:
         self.calls.append(
             {
                 "agent_id": request.agent_id,
                 "role": request.role,
+                "run_id": request.run_id,
+                "model": request.model,
+                "deadline": request.deadline,
                 "messages": copy.deepcopy(request.messages),
                 "text": "\n".join(
                     message["content"] for message in request.messages
@@ -240,6 +263,21 @@ class RecordingLLMClient(LLMClient):
 @pytest.fixture(autouse=True)
 def _default_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TRIBUNAL_LLM_MODE", "mock")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_real_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent tests from reading the repository's real ignored .env file."""
+
+    def safe_env_file_path():
+        override = os.getenv("TRIBUNAL_ENV_FILE")
+        if override:
+            candidate = Path(override)
+            if candidate.is_file():
+                return candidate
+        return None
+
+    monkeypatch.setattr("app.config.env_file_path", safe_env_file_path)
 
 
 @pytest.fixture

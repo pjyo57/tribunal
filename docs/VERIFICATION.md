@@ -799,6 +799,160 @@ was not weakened.
   protected by the deployment environment.
 - The run rate limit is single-process and applies only in live
   mode.
-- The request body limit is based on the declared
-  `Content-Length`; chunked bodies without a declared length are
-  not rejected by this check.
+- The request body limit in Task 005B was based on the declared
+  `Content-Length`; chunked bodies without a declared length were not
+  rejected by that check. This was corrected in Task 005C, which
+  counts actual received bytes.
+
+
+## Task 005C — Two Tribunal Versions and Final Hardening
+
+Date: 2026-12-29
+
+### Scope Verified
+
+- Both versions exist in the same repository and application:
+  `version_1` assigns one server-configured model to all seven
+  participants; `version_2` assigns seven distinct server-configured
+  models. Both preserve the identical charge sheet, profiles, prompts,
+  independence rules and output formats.
+- Model assignments are server-side only. The client selects a version
+  and cannot provide arbitrary model IDs. Version 2 rejects incomplete
+  or duplicate assignments.
+- `/api/tribunal-config` exposes the supported versions and resolved
+  assignments to the frontend; the frontend selects a version and shows
+  configured assignments and configured-versus-actual diversity.
+- Observability is explicitly keyed by `(run_id, agent_id)` and cleaned
+  up after the run, eliminating shared mutable run-scope interference.
+- One deadline bounds a complete deliberation, including client
+  concurrency waiting, provider requests and retry delays.
+- Configured `max_tokens` is sent to the provider; character length is
+  no longer compared with a token limit.
+- Actual received request bytes are limited to 1,000,000, including
+  chunked requests without a declared `Content-Length`.
+- Concurrent and queued deliberations are bounded; excess run
+  creations return HTTP 429 before provider calls.
+- Charge-sheet fields have bounded lengths and collection sizes while
+  all official case values remain accepted.
+- One resolved configuration is used consistently for asset paths,
+  database path, LLM limits and deliberation capacity.
+
+### Commands and Actual Results
+
+1. Full automated suite:
+
+   Command:
+
+   ```bash
+   pytest -q
+   ```
+
+   Actual result:
+
+   ```text
+   166 passed, 2 warnings in 6.69s
+   ```
+
+   The two warnings are the pre-existing non-blocking dependency
+   deprecation warnings from Task 003 (FastAPI OpenTelemetry import and
+   Starlette TestClient/httpx compatibility).
+
+2. Same suite with private course assets temporarily moved aside:
+
+   ```bash
+   mv assets/private /tmp/opencode/private_backup_task005c
+   pytest -q
+   mv /tmp/opencode/private_backup_task005c assets/private
+   ```
+
+   Actual result:
+
+   ```text
+   166 passed, 2 warnings in 6.54s
+   ```
+
+3. Python compilation check:
+
+   ```bash
+   python3 -m compileall -q app tests
+   ```
+
+   Actual result: command exited successfully with no output.
+
+4. JavaScript syntax validation:
+
+   ```bash
+   node --check frontend/app.js
+   ```
+
+   Actual result: command exited successfully with no output.
+
+5. Git whitespace check:
+
+   ```bash
+   git diff --check
+   ```
+
+   Actual result: command exited successfully with no output.
+
+6. Asset validation including source fidelity:
+
+   ```bash
+   python3 scripts/validate_assets.py --check-source
+   ```
+
+   Actual result:
+
+   ```text
+   PASS: Tribunal asset validation succeeded.
+     Charge sheet: 8 facts, 6 open questions
+     Advocates: 4 profiles (2 defense, 2 prosecution)
+     Judges: 3 profiles, books per judge {'judge_a': 3, 'judge_b': 3, 'judge_c': 3}
+     Formats: 5 advocate fields, 5 judge fields
+     Source fidelity: 211 source-derived strings found verbatim
+   ```
+
+### Automated Coverage Added or Updated in Task 005C
+
+- Version 1 model equality and Version 2 seven-model distinctness,
+  including seven independently simulated model responses.
+- Same charge sheet, profiles, prompts, evidence rules, workflow order
+  and output schemas for both versions.
+- Server-side assignment validation, default mappings, environment
+  precedence, duplicate/incomplete Version 2 rejection and rejection of
+  client-supplied model identifiers.
+- Version/config API exposure and frontend version selection using
+  server-resolved assignments without hardcoded model IDs.
+- Persistence of version, frozen assignments and configured/actual
+  diversity, with backward-compatible loading of legacy records.
+- Mock mode keeping actual model metadata unknown and live mode
+  reporting mismatches/missing metadata without fabricating diversity.
+- Explicit run/agent observation keying and cleanup under overlapping
+  runs.
+- A single deadline spanning the entire deliberation, including
+  semaphore waiting and retry backoff.
+- Configured provider `max_tokens` and rejection of reported completion
+  tokens above the limit, without character-length/token conflation.
+- Actual-byte request limits for chunked bodies without
+  `Content-Length`.
+- Bounded active and queued deliberations returning HTTP 429.
+- Charge-sheet text and collection bounds accepting official-sized
+  data and rejecting oversized input.
+- Consistent resolved asset, database and configuration settings.
+
+### Limitations and Distinctions
+
+- This verification used mock execution and simulated HTTP responses
+  only. No real provider request was made, and simulated outputs are
+  not genuine AI judgments.
+- Default OpenRouter model availability, account access and provider
+  behavior were not verified because no external calls were made.
+- Genuine live execution with real credentials and actual provider
+  model metadata remains for independent human verification.
+- The shared `TRIBUNAL_LIVE_ACCESS_TOKEN`, single-process rate limit
+  and bounded in-process capacity are deployment protections, not
+  multi-user authentication or distributed rate limiting.
+- Automated browser visual/interactive verification was unavailable.
+  The manual checklist above remains unperformed and no visual claim is
+  made.
+- Work-tree changes were not committed or pushed.

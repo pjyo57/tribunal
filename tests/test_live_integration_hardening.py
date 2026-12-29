@@ -157,13 +157,20 @@ def test_completion_token_limit_is_enforced_for_usage() -> None:
         run(client.complete(simple_request()))
 
 
-def test_completion_token_limit_is_enforced_for_output_length() -> None:
+def test_provider_requests_send_max_tokens_and_long_valid_json_is_allowed() -> None:
+    payload = json.dumps({"ok": True, "padding": "x" * 200})
     client = make_client(
-        [(("response", chat_response("x" * 20)))],
+        [(("response", chat_response(payload)))],
         max_completion_tokens=5,
     )
-    with pytest.raises(LLMResponseError):
-        run(client.complete(simple_request()))
+    result = run(client.complete(simple_request()))
+    assert json.loads(result)["ok"] is True
+    assert len(client.transport.requests) == 1
+    body = json.loads(client.transport.requests[0].content)
+    assert body["max_tokens"] == 5
+    observation = client.get_observation(simple_request().agent_id)
+    assert observation is not None
+    assert observation.failure_category is None
 
 
 def test_redirect_status_is_not_followed() -> None:
@@ -210,8 +217,12 @@ def test_hard_deadline_exceeded_while_waiting_for_a_slot() -> None:
     import time
 
     class SlowTransport(httpx.BaseTransport):
+        def __init__(self) -> None:
+            self.count = 0
+
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            await asyncio.sleep(0.3)
+            self.count += 1
+            await asyncio.sleep(0.05 if self.count == 1 else 0.3)
             return chat_response(json.dumps({"ok": True}))
 
     client = make_client([], max_concurrency=1, total_time_budget=0.2)

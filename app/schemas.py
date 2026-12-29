@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from app.model_assignments import TribunalVersion
+
 
 def _non_empty_string(value: str) -> str:
     stripped = value.strip()
@@ -13,9 +15,26 @@ def _non_empty_string(value: str) -> str:
     return stripped
 
 
+def _bounded_string(max_length: int):
+    def validate(value: str) -> str:
+        stripped = _non_empty_string(value)
+        if len(stripped) > max_length:
+            raise ValueError(f"must be at most {max_length} characters")
+        return stripped
+
+    return AfterValidator(validate)
+
+
 NonEmptyStr = Annotated[str, AfterValidator(_non_empty_string)]
 NonEmptyStrList = Annotated[list[NonEmptyStr], Field(min_length=1)]
+ChargeIdStr = Annotated[str, _bounded_string(64)]
+ShortLabelStr = Annotated[str, _bounded_string(500)]
+ChargeTextStr = Annotated[str, _bounded_string(4000)]
 Verdict = Literal["JUSTIFIED", "NOT JUSTIFIED"]
+
+MAX_CHARGE_SHEET_FACTS = 100
+MAX_CHARGE_SHEET_OPEN_QUESTIONS = 50
+MAX_CHARGE_SHEET_EVIDENCE_RULES = 50
 
 _SENTENCE_BOUNDARY = re.compile(r"[.!?]+(?=\s|$)")
 
@@ -43,37 +62,46 @@ class StrictModel(BaseModel):
 
 
 class Fact(StrictModel):
-    fact_id: NonEmptyStr
-    text: NonEmptyStr
+    fact_id: ChargeIdStr
+    text: ChargeTextStr
 
 
 class OpenQuestion(StrictModel):
-    question_id: NonEmptyStr
-    label: NonEmptyStr
-    text: NonEmptyStr
+    question_id: ChargeIdStr
+    label: ShortLabelStr
+    text: ChargeTextStr
 
 
 class NotAllowedAsEvidence(StrictModel):
-    rule: NonEmptyStr
-    official_exception: NonEmptyStr
+    rule: ChargeTextStr
+    official_exception: ChargeTextStr
     override_mechanism_implemented: Literal[False]
 
 
 class ChargeSheet(StrictModel):
-    case_id: NonEmptyStr
-    version: NonEmptyStr
-    title: NonEmptyStr
-    source: NonEmptyStr
-    defendant: NonEmptyStr
-    deceased: NonEmptyStr
-    act: NonEmptyStr
-    question: NonEmptyStr
+    case_id: ChargeIdStr
+    version: ShortLabelStr
+    title: ShortLabelStr
+    source: ChargeTextStr
+    defendant: ShortLabelStr
+    deceased: ShortLabelStr
+    act: ChargeTextStr
+    question: ChargeTextStr
     allowed_verdicts: Annotated[list[Verdict], Field(min_length=2, max_length=2)]
-    judgment_type: NonEmptyStr
-    agreed_factual_record: Annotated[list[Fact], Field(min_length=1)]
-    open_questions: Annotated[list[OpenQuestion], Field(min_length=1)]
-    note_to_judges: NonEmptyStr
-    evidence_rules: NonEmptyStrList
+    judgment_type: ChargeTextStr
+    agreed_factual_record: Annotated[
+        list[Fact],
+        Field(min_length=1, max_length=MAX_CHARGE_SHEET_FACTS),
+    ]
+    open_questions: Annotated[
+        list[OpenQuestion],
+        Field(min_length=1, max_length=MAX_CHARGE_SHEET_OPEN_QUESTIONS),
+    ]
+    note_to_judges: ChargeTextStr
+    evidence_rules: Annotated[
+        list[ChargeTextStr],
+        Field(min_length=1, max_length=MAX_CHARGE_SHEET_EVIDENCE_RULES),
+    ]
     not_allowed_as_evidence: NotAllowedAsEvidence
 
     @model_validator(mode="after")
@@ -284,6 +312,20 @@ class LLMObservation(StrictModel):
     total_tokens: int | None = None
     cost: float | None = None
     failure_category: str | None = None
+    model_mismatch: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_model_mismatch(self) -> "LLMObservation":
+        if self.model_mismatch is None:
+            if self.requested_model is not None and self.actual_model is not None:
+                self.model_mismatch = self.requested_model != self.actual_model
+        elif self.requested_model is not None and self.actual_model is not None:
+            expected = self.requested_model != self.actual_model
+            if self.model_mismatch != expected:
+                raise ValueError(
+                    "model_mismatch is inconsistent with requested and actual models"
+                )
+        return self
 
 
 AgentStatusValue = Literal["pending", "running", "succeeded", "failed"]
@@ -324,14 +366,28 @@ class AgentExecutionStatus(StrictModel):
 RunStatus = Literal["running", "completed", "failed", "incomplete"]
 
 
+class ModelDiversitySummary(StrictModel):
+    configured_distinct_models: list[str]
+    configured_distinct_model_count: int
+    configured_all_distinct: bool
+    actual_distinct_models: list[str]
+    actual_distinct_model_count: int
+    actual_metadata_missing_agents: list[str]
+    actual_model_mismatches: list[str]
+    actual_all_distinct: bool | None = None
+
+
 class RunRecord(StrictModel):
     run_id: NonEmptyStr
     case_id: NonEmptyStr
+    version: TribunalVersion = "version_1"
     execution_mode: Literal["mock", "live"]
     status: RunStatus
     created_at: NonEmptyStr
     completed_at: str | None = None
     model_configuration: dict[str, Any]
+    model_assignments: dict[str, NonEmptyStr] = Field(default_factory=dict)
+    model_diversity: ModelDiversitySummary | None = None
     charge_sheet: ChargeSheet
     advocates: Annotated[list[AgentExecutionStatus], Field(min_length=4, max_length=4)]
     judges: Annotated[list[AgentExecutionStatus], Field(min_length=3, max_length=3)]
@@ -351,10 +407,27 @@ class RunRecord(StrictModel):
             raise ValueError("judge agent IDs must be unique")
         if set(advocate_ids) & set(judge_ids):
             raise ValueError("advocate and judge agent IDs must be distinct")
+        if self.model_assignments:
+            expected_ids = set(advocate_ids) | set(judge_ids)
+            if set(self.model_assignments) != expected_ids:
+                raise ValueError(
+                    "model_assignments must contain exactly the seven participant IDs"
+                )
+            if self.version == "version_2":
+                if len(set(self.model_assignments.values())) != 7:
+                    raise ValueError(
+                        "Version 2 model_assignments must contain seven distinct models"
+                    )
+            else:
+                if len(set(self.model_assignments.values())) != 1:
+                    raise ValueError(
+                        "Version 1 model_assignments must use one shared model"
+                    )
         return self
 
 
 class RunCreateRequest(StrictModel):
+    version: TribunalVersion = "version_1"
     case_id: NonEmptyStr | None = None
     charge_sheet: ChargeSheet | None = None
 

@@ -846,3 +846,105 @@ The course-provided OpenRouter credential has been configured locally.
 Its non-renewable spending limit is USD 5.
 Genuine provider execution has not yet been verified.
 
+## Task 005C — Two Tribunal Versions and Final Hardening (2026-12-29)
+
+### Intent
+
+Implement the updated course requirement that one repository and
+application support both a single-LLM Tribunal version and a
+seven-distinct-LLM Tribunal version, while resolving the remaining
+Task 005B live-integration review findings and updating documentation
+and verification. Do not make real provider calls, read real
+credentials, commit, push or deploy.
+
+### Decisions and Assumptions
+
+- `version_1` means one server-configured model assignment for all seven
+  participants; `version_2` means seven distinct server-configured model
+  assignments, one per participant.
+- Model selection is configuration, not client input: the request
+  selects only `version`, and clients cannot provide arbitrary model
+  IDs. The frontend reads resolved assignments from
+  `/api/tribunal-config`.
+- Both versions share one orchestration path, prompts, profiles,
+  charge-sheet snapshot, evidence constraints and independent verdict
+  presentation. Version 1 is the default for compatibility.
+- Version 1 model precedence is `TRIBUNAL_VERSION1_MODEL`, legacy
+  `OPENROUTER_MODEL`, then the built-in default. Version 2 defaults are
+  overridden with `TRIBUNAL_VERSION2_MODEL_<AGENT_ID_UPPER>` and must
+  remain complete and distinct.
+- Mock execution records configured models but keeps actual model
+  metadata unknown. Actual diversity is reported separately from
+  configured diversity and missing/mismatched live metadata is not
+  fabricated.
+- Observability uses explicit `(run_id, agent_id)` keying; one global
+  deadline bounds a complete deliberation; configured `max_tokens` is
+  sent to the provider; actual received bytes enforce the request limit;
+  bounded active/queued deliberations protect server capacity.
+
+### Actions
+
+- Added `app/model_assignments.py` for version validation, defaults,
+  per-run assignment resolution and configured/actual diversity
+  summaries.
+- Updated `app/config.py` for model configuration, finite bounds,
+  deliberation capacity and sanitized malformed-configuration errors.
+- Updated `app/schemas.py` for version/assignment/diversity fields,
+  mismatch metadata and charge-sheet bounds with legacy compatibility.
+- Updated `app/llm_client.py` for explicit run/agent observation keying,
+  cleanup, request deadlines, `max_tokens`, model mismatch reporting and
+  mock actual-model handling.
+- Updated `app/orchestrator.py` to execute both versions, freeze
+  assignments, share one deliberation deadline and persist version and
+  diversity metadata.
+- Updated `app/rate_limit.py` and `app/main.py` for bounded
+  concurrent/queued runs, actual received-byte limits, the version
+  config endpoint, consistent resolved configuration and HTTP 429/413/
+  503 handling.
+- Updated frontend HTML/CSS/JavaScript for version selection, resolved
+  model assignment display, version metadata, diversity and
+  missing/mismatch states without hardcoded model IDs or `innerHTML`.
+- Updated documentation (`.env.example`, `SPECIFICATION.md`, `README.md`,
+  `AGENTS.md`, `docs/DESIGN.md`, `docs/VERIFICATION.md`) and added/
+  updated regression tests and fixtures.
+
+### Verification
+
+- `pytest -q`: 166 passed, 2 pre-existing dependency warnings in 6.69s.
+- Same suite with private course assets temporarily absent: 166 passed,
+  2 warnings in 6.54s.
+- `python3 -m compileall -q app tests`: successful, no output.
+- `node --check frontend/app.js`: successful, no output.
+- `git diff --check`: successful, no output.
+- `python3 scripts/validate_assets.py --check-source`: passed with 211
+  source-derived strings found verbatim.
+- No real provider request was made; tests use synthetic assets and
+  simulated provider responses. Genuine live model execution, manual
+  browser verification, deployment and commit/push remain pending.
+
+### Independent verification of Task 005C
+
+- 166 automated tests passed in 7.16 seconds.
+- Two existing dependency deprecation warnings.
+- Asset validation and 211 source-fidelity checks passed.
+- Python compilation, JavaScript syntax and Git whitespace checks passed.
+- Reviewed configuration, orchestration, provider client and API changes.
+- Both Tribunal versions completed manual browser tests in mock mode.
+
+Version 1 mock run:
+27d928bd-2d0a-4148-8856-dd535a2118bb
+
+Version 2 mock run:
+28aed9f6-2057-4e5f-8671-100dff268ff0
+
+Both runs returned four validated advocate outputs and three
+independent judge verdicts.
+
+Version 1 displayed one configured model.
+Version 2 displayed seven distinct configured models.
+Actual model identities remained unknown in mock mode.
+
+The six remaining Task 005B findings were addressed in the
+reviewed implementation.
+
+Genuine OpenRouter execution and deployment remain pending.

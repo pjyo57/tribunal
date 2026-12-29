@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ def _clear_env(monkeypatch: pytest.MonkeyPatch, isolate: bool = False) -> None:
         "OPENROUTER_API_KEY",
         "OPENROUTER_MODEL",
         "OPENROUTER_BASE_URL",
+        "TRIBUNAL_VERSION1_MODEL",
         "TRIBUNAL_LLM_TIMEOUT",
         "TRIBUNAL_LLM_MAX_RETRIES",
         "TRIBUNAL_LLM_MAX_CONCURRENCY",
@@ -29,8 +31,15 @@ def _clear_env(monkeypatch: pytest.MonkeyPatch, isolate: bool = False) -> None:
         "TRIBUNAL_LLM_TOTAL_TIME_BUDGET",
         "TRIBUNAL_LLM_MAX_COMPLETION_TOKENS",
         "TRIBUNAL_LIVE_ACCESS_TOKEN",
+        "TRIBUNAL_API_MAX_RUNS_PER_WINDOW",
+        "TRIBUNAL_API_RATE_WINDOW_SECONDS",
+        "TRIBUNAL_API_MAX_CONCURRENT_RUNS",
+        "TRIBUNAL_API_MAX_QUEUED_RUNS",
     ):
         monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        if name.startswith("TRIBUNAL_VERSION2_MODEL_"):
+            monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("TRIBUNAL_ENV_FILE", raising=False)
     if isolate:
         monkeypatch.setattr("app.config.env_file_path", lambda: None)
@@ -52,6 +61,10 @@ def test_defaults_without_environment(
     assert config.llm_settings.total_time_budget == 300.0
     assert config.llm_settings.max_completion_tokens == 8192
     assert config.live_access_token is None
+    assert config.llm_settings.version1_model == "deepseek/deepseek-v4.1-flash"
+    assert len(set((config.llm_settings.version2_models or {}).keys())) >= 7
+    assert config.api_max_concurrent_deliberations == 1
+    assert config.api_max_queued_deliberations == 0
 
 
 def test_invalid_mode_raises(monkeypatch: pytest.MonkeyPatch) -> None:

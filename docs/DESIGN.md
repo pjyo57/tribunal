@@ -144,8 +144,10 @@ constant.
 - Configuration is loaded from environment variables and the ignored
   local `.env` file; explicit environment variables take precedence.
   Supported modes are `mock` (the default) and `openrouter`. OpenRouter
-  mode requires `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`; there is
-  no silent fallback from live mode to mock mode.
+  mode requires `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN`;
+  there is no silent fallback from live mode to mock mode. Model
+  assignments are resolved server-side for both Tribunal versions
+  (see Task 005C below).
 - Reliability settings (all optional, defaults shown):
   `TRIBUNAL_LLM_TIMEOUT=30`, `TRIBUNAL_LLM_MAX_RETRIES=2`,
   `TRIBUNAL_LLM_MAX_CONCURRENCY=1`,
@@ -197,23 +199,25 @@ workflow.
 
 - Every `LLMObservation` records the `run_id` of the run that
   produced it, plus the agent ID.
-- The orchestrator binds the client run scope to the run ID before
-  executing agents. Pending agents never inherit another run's
-  observations.
-- Starting a new run scope clears stored observations, so concurrent
-  runs cannot overwrite each other's metadata and memory does not
-  accumulate observations across runs.
+- Each request carries its `run_id` and configured model explicitly.
+  Observations are stored in a map keyed by `(run_id, agent_id)`;
+  there is no shared mutable active run scope in orchestration, so
+  overlapping runs cannot overwrite each other's metadata.
+- The orchestrator clears that run's observations in a `finally` block
+  after assembling the record. The legacy `set_run_scope()` helper
+  remains only for direct-client compatibility tests.
 - Legacy records without `observability` remain loadable.
 
 ### Hard execution deadlines
 
-- Each live request is bounded by
-  `TRIBUNAL_LLM_TOTAL_TIME_BUDGET` (default 300 seconds) counted
-  from the request start.
-- The bound includes semaphore (concurrency) waiting, provider
-  requests and retry delays.
-- Individual HTTP calls are bounded by the remaining budget, so a
-  single request cannot exceed the total budget.
+- One `TRIBUNAL_LLM_TOTAL_TIME_BUDGET` (default 300 seconds) deadline
+  bounds each complete deliberation, including all seven participants.
+- The deadline includes client concurrency-slot waiting (semaphore),
+  provider requests and retry delays. Individual HTTP calls and retry
+  delays are bounded by the remaining budget, including while waiting
+  for a concurrency slot.
+- Direct client use without a caller-provided deadline receives the
+  same configured budget for that request.
 - When a deadline expires, the affected agent is recorded as failed
   with failure category `time_budget_exceeded`; agents whose
   outputs already completed keep their outputs.
@@ -230,16 +234,23 @@ workflow.
 - Usage metrics must be non-negative integers; negative, non-integer
   or non-finite values are treated as unknown, not zero.
 - Missing actual model metadata stays unknown (null).
-- Output text length and reported completion token count are checked
-  against `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS` (default 8192).
+- Requests send the configured `max_tokens`
+  (`TRIBUNAL_LLM_MAX_COMPLETION_TOKENS`, default 8192), and reported
+  completion tokens are validated against that limit. Output text
+  length is not compared with a token limit.
 
 ### Configuration correctness
 
-- Numeric settings reject NaN, infinity and invalid values; timeout
-  must be positive, retries must be non-negative, concurrency must
-  be at least 1 and the completion-token limit at least 1.
+- Numeric settings reject NaN, infinity, booleans, non-integers where
+  integers are required, out-of-range values and invalid formats;
+  finite upper bounds also apply, including timeout, retries,
+  concurrency, budgets, completion tokens, rate limits and deliberation
+  capacity.
+- Model configuration rejects unsupported versions, incomplete or
+  duplicate Version 2 assignments, and blank model identifiers.
 - Invalid configuration values are never echoed in error messages.
-- One resolved configuration is used throughout.
+- One resolved configuration is used throughout, including asset path,
+  database path, client limits and deliberation capacity.
 
 ### Resource and live-access protection
 
@@ -252,9 +263,65 @@ workflow.
   sliding window (`TRIBUNAL_API_MAX_RUNS_PER_WINDOW`, default 1, and
   `TRIBUNAL_API_RATE_WINDOW_SECONDS`, default 1). This is a coarse
   protection, not a distributed rate-limit service.
-- Incoming request bodies are rejected above 1,000,000 bytes.
+- Incoming request bodies are rejected above 1,000,000 bytes. The
+  middleware counts actual received bytes, so chunked bodies without a
+  declared `Content-Length` are rejected too.
 - Simultaneous live requests are bounded by
   `TRIBUNAL_LLM_MAX_CONCURRENCY` (default 1).
+- Bounded server capacity admits at most
+  `TRIBUNAL_API_MAX_CONCURRENT_RUNS` active runs (default 1) and at most
+  `TRIBUNAL_API_MAX_QUEUED_RUNS` waiting runs (default 0). Beyond that,
+  `POST /api/runs` returns HTTP 429 before any model request starts.
+  Capacity is released when the run finishes or fails.
+
+## Task 005C — Two Tribunal Versions and Final Hardening
+
+Task 005C implements the course requirement that one repository and
+application support both Tribunal versions without changing the
+independent seven-agent workflow.
+
+### Version semantics
+
+- `version_1`: one configured LLM is assigned to all seven participants.
+- `version_2`: seven distinct configured LLMs, one per official
+  participant.
+- Version selection is a run input (`version`, default `version_1`).
+  Model IDs are server-side configuration and are never accepted from
+  the client.
+- `app/model_assignments.py` resolves and freezes the seven assignments
+  for one run. Version 2 requires a complete assignment and rejects
+  duplicate models. Prompt construction, profiles, charge-sheet
+  snapshots, evidence rules, execution order, independence guarantees
+  and output schemas are identical across versions.
+- Version 1 precedence is `TRIBUNAL_VERSION1_MODEL`, then legacy
+  `OPENROUTER_MODEL`, then the built-in default. Version 2 defaults are
+  overridden per participant with
+  `TRIBUNAL_VERSION2_MODEL_<AGENT_ID_UPPER>`.
+- `GET /api/tribunal-config` exposes the supported versions and resolved
+  assignments so the frontend does not hardcode participant or model
+  names.
+
+### Execution modes and model diversity
+
+- Mock execution uses the same client/request/orchestration machinery
+  but makes no external calls. It records configured requested models,
+  `actual_model: null` and execution mode `mock`. Configured model
+  diversity is therefore shown separately from verified actual
+  diversity, which remains unknown.
+- Live mode records returned model metadata where supplied, flags
+  mismatches between requested and actual models, and keeps missing
+  actual metadata unknown. It never fabricates provider diversity.
+- Per-run observability remains keyed by run ID and agent ID with the
+  same lifecycle guarantees described above.
+
+### Capacity and request validation
+
+- A bounded deliberation across-page limiter is separate from the
+  in-flight provider request semaphore.
+- Charge-sheet field lengths and collection sizes are bounded in
+  Pydantic schemas while accepting all official case values.
+- Actual received request bytes are enforced, independent of headers.
+- All configuration and model-assignment errors remain sanitized.
 
 ## Orchestration
 
@@ -271,6 +338,8 @@ starts.
   judge is explicit, and run status is `incomplete`.
 - All success yields status `completed`.
 - Agent order is deterministic.
+- The selected version and frozen seven-participant model assignments
+  are passed to every agent request and stored with the run.
 - Each `AgentExecutionStatus` carries optional display traceability
   metadata: `side` (`defense` or `prosecution`), `title`,
   `speaks_for` and `based_on`. These values come from the loaded
@@ -284,7 +353,10 @@ starts.
 stores run metadata, sanitized model configuration, charge-sheet
 snapshot and the serialized record. `agent_executions` stores each
 agent identity, status, validated output, sanitized error and
-timestamps. Partial and failed runs are persisted. Secret-like values
+timestamps. Run records include `version`, frozen `model_assignments`
+and the configured/actual `model_diversity` summary. Partial and
+failed runs are persisted. Legacy persisted records without these
+fields remain loadable with safe defaults. Secret-like values
 such as authorization headers, bearer tokens and API keys are
 redacted before storage; credentials and request headers are never
 persisted. Generated database files are excluded from Git.
@@ -299,7 +371,9 @@ persisted. Generated database files are excluded from Git.
 - `GET /health`
 - `GET /api/cases`
 - `GET /api/cases/{case_id}`
-- `POST /api/runs`
+- `GET /api/tribunal-config` — supported versions and resolved
+  participant model assignments (no secrets)
+- `POST /api/runs` — accepts optional validated `version`
 - `GET /api/runs`
 - `GET /api/runs/{run_id}`
 - FastAPI `/docs` and `/openapi.json`
@@ -314,8 +388,11 @@ Error handling is sanitized:
 
 - Invalid case identifiers return HTTP 400 without filesystem detail.
 - Unknown cases return HTTP 404.
-- Missing/unreadable case assets return HTTP 503 without exposing
-  server paths.
+- Missing/unreadable case assets or invalid server model
+  configuration return HTTP 503 without exposing server paths.
+- Exhausted deliberation capacity returns HTTP 429 without starting
+  provider calls.
+- Request bodies above 1,000,000 actual bytes return HTTP 413.
 - Request validation failures return HTTP 422 with `detail:
   "Invalid request data"` and safe structured error summaries that do
   not echo submitted secret values.
@@ -339,6 +416,11 @@ rendering.
 - Desktop layout places the charge sheet beside the main stage;
   advocates and judges use multi-column grids. At narrower widths
   panels stack and controls become full width.
+- A version selector renders the two versions and the server-configured
+  participant-to-model assignments supplied by `/api/tribunal-config`.
+- Run summaries display the selected version, configured assignments and
+  configured/actual diversity separately, including missing or mismatched
+  live metadata.
 - Charge sheet editor supports toggling edit mode, editing core fields,
   facts, open questions, evidence restrictions and the note to judges,
   and resetting to the originally loaded case record. Invalid/blank

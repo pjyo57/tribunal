@@ -50,23 +50,56 @@ frontend served by FastAPI:
   reflection (not persisted), run history and explicit failure states.
 
 Task 005 added live OpenRouter LLM integration using simulated HTTP
-responses only (HTTPX `MockTransport`); no real API calls were made
-and no API credentials were accessed.
+responses only (HTTPX `MockTransport`); no real API calls were made.
+Task 005B added live integration hardening. Task 005C completed the
+remaining hardening and added both required Tribunal versions:
+
+- **Version 1** (`version_1`): one configured LLM plays all seven
+  participants.
+- **Version 2** (`version_2`): seven distinct configured LLMs, one per
+  participant.
+
+Both versions run in the same application and share the same charge
+sheet, profiles, prompts, independence rules, evidence traceability and
+output formats. The frontend lets the user select either version and
+displays the server-configured assignments.
 
 Live OpenRouter calls, deployment and Git commit/push remain outside
-the current task scope. Live outputs are genuine model outputs only
-when a real OpenRouter run is performed by a human; otherwise failed
-live requests are shown as failures and never replaced by mock
+the current task scope. Genuine live model execution with real
+credentials remains unverified. Live outputs are genuine model outputs
+only when a real OpenRouter run is performed by a human; otherwise
+failed live requests are shown as failures and never replaced by mock
 results.
 
 ## Live OpenRouter Mode (Simulated Only)
 
 Mock mode is the default and requires no API credentials. To run the
 workflow against OpenRouter, set `TRIBUNAL_LLM_MODE=openrouter` and
-provide `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` and
-`TRIBUNAL_LIVE_ACCESS_TOKEN`. Explicit environment variables take
-precedence over the ignored local `.env` file. Live mode requires
-all three values and never falls back to mock.
+provide `OPENROUTER_API_KEY` and `TRIBUNAL_LIVE_ACCESS_TOKEN`. Explicit
+environment variables take precedence over the ignored local `.env`
+file. Live mode requires the key and access token and never falls back
+to mock.
+
+### Tribunal Versions and Model Assignment
+
+Model assignments are server-side configuration; clients submit only
+the version, never arbitrary model IDs. Both versions use built-in
+OpenRouter default assignments (which can be overridden from the
+environment or ignored `.env` file):
+
+- **Version 1** uses one model for all seven participants.
+  Precedence: `TRIBUNAL_VERSION1_MODEL`, legacy `OPENROUTER_MODEL`,
+  built-in default.
+- **Version 2** uses seven distinct models, one for each official
+  participant. Override individual assignments with
+  `TRIBUNAL_VERSION2_MODEL_JON_SNOW`,
+  `TRIBUNAL_VERSION2_MODEL_TYRION_LANNISTER`,
+  `TRIBUNAL_VERSION2_MODEL_DAENERYS_TARGARYEN`,
+  `TRIBUNAL_VERSION2_MODEL_GREY_WORM`,
+  `TRIBUNAL_VERSION2_MODEL_JUDGE_A`,
+  `TRIBUNAL_VERSION2_MODEL_JUDGE_B` and
+  `TRIBUNAL_VERSION2_MODEL_JUDGE_C`. All seven must be assigned and
+  distinct; duplicate assignments are rejected.
 
 Reliability settings (all optional):
 
@@ -76,6 +109,9 @@ Reliability settings (all optional):
 - `TRIBUNAL_LLM_BACKOFF_BASE_DELAY=0.5`
 - `TRIBUNAL_LLM_BACKOFF_MULTIPLIER=2.0`
 - `TRIBUNAL_LLM_TOTAL_TIME_BUDGET=300`
+- `TRIBUNAL_LLM_MAX_COMPLETION_TOKENS=8192`
+- `TRIBUNAL_API_MAX_CONCURRENT_RUNS=1`
+- `TRIBUNAL_API_MAX_QUEUED_RUNS=0`
 
 Retries cover rate limits (HTTP 429), transient server errors
 (HTTP 408, 500, 502, 503, 504), network failures and timeouts,
@@ -108,11 +144,21 @@ Task 005B hardening additionally enforces:
 - In live mode, run creation is rate limited
   (`TRIBUNAL_API_MAX_RUNS_PER_WINDOW`, default 1, per
   `TRIBUNAL_API_RATE_WINDOW_SECONDS`, default 1).
-- Incoming request bodies are rejected above 1,000,000 bytes.
+- Incoming request bodies are rejected above 1,000,000 actual received
+  bytes, including chunked bodies without `Content-Length`.
+- Concurrent deliberations and queued run requests are bounded; excess
+  run creation returns HTTP 429 before provider calls start.
+- Task 005C fixes shared run-scope interference by keying observations
+  explicitly by run and agent, applies one deadline to the complete
+  deliberation including provider queue waiting, sends configured
+  `max_tokens` instead of comparing characters to tokens, and uses one
+  resolved configuration consistently for assets, database, limits and
+  capacity.
 
-No real API calls were made during Task 005; automated tests use
-HTTPX `MockTransport` with synthetic credentials and simulated
-responses.
+No real API calls were made during Tasks 005, 005B or 005C; automated
+tests use HTTPX `MockTransport` with synthetic credentials and
+simulated responses. The test suite is isolated from the local `.env`
+file.
 
 ## Local Application Setup
 
@@ -148,17 +194,20 @@ Open the application at `http://127.0.0.1:8000/`.
 
 1. Review the loaded charge sheet; edit fields if needed and use
    Reset to original to restore the loaded record.
-2. Choose **Convene the Tribunal**. The actual edited charge sheet is
+2. Select **Version 1** (one model for all participants) or
+   **Version 2** (seven distinct models) and review the configured
+   assignments.
+3. Choose **Convene the Tribunal**. The actual edited charge sheet is
    submitted to `POST /api/runs`; the synchronous response returns
    the completed mock run.
-3. Review four independent advocate cards grouped by defense and
+4. Review four independent advocate cards grouped by defense and
    prosecution. Fact-ID buttons reveal the corresponding fact from
    the submitted run snapshot.
-4. Review three equally prominent, independent judge panels. Verdicts
+5. Review three equally prominent, independent judge panels. Verdicts
    are never aggregated, counted, ranked or merged.
-5. Read the human-judgment section; any reflection note is browser-only
+6. Read the human-judgment section; any reflection note is browser-only
    and not persisted.
-6. Open **Run history** to reload earlier runs with their original
+7. Open **Run history** to reload earlier runs with their original
    charge-sheet snapshots, outputs and failure states.
 
 ## API Endpoints
@@ -169,9 +218,12 @@ Open the application at `http://127.0.0.1:8000/`.
 - `GET /health`
 - `GET /api/cases`
 - `GET /api/cases/{case_id}`
+- `GET /api/tribunal-config` — supported versions and resolved
+  server-side model assignments
 - `POST /api/runs` with `{"case_id": "TRB-JS-001"}` for the
   preloaded case, or with a validated `{"charge_sheet": {...}}`
-  submission
+  submission; optional `"version"` is `"version_1"` (default) or
+  `"version_2"`
 - `GET /api/runs`
 - `GET /api/runs/{run_id}`
 
@@ -193,10 +245,12 @@ course assets or API credentials. Task 004 verification passed 81
 tests, including the same suite without private assets present.
 Task 005 added simulated live OpenRouter tests (HTTPX
 `MockTransport`) and the full suite passed with 113 tests.
-Task 005B added endpoint security, run-scoped observability,
-deadline enforcement, response and usage validation, configuration
-validation, the live access token gate, the live run rate limit and
-request-size bounds; the full suite passes with 144 tests.
+Task 005B and Task 005C added endpoint security, explicit run-scoped
+observability, a complete-deliberation deadline, provider response
+and usage validation, server-side model configuration, both Tribunal
+versions, deliberation capacity limits, actual request-size
+enforcement and configuration hardening. The full suite passes with
+166 tests, including with private course assets temporarily absent.
 
 ## Documentation
 
